@@ -1,7 +1,10 @@
+
+
+
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useRouter } from "expo-router";
-
+ 
 import { ScreenShell } from "@/components/ui/ScreenShell";
 import { AppInput } from "@/components/ui/AppInput";
 import { AppButton } from "@/components/ui/AppButton";
@@ -15,12 +18,15 @@ import { getAllFaculties } from "@/services/supabase/facultyRepository";
 import { isSupabaseEnabled } from "@/supabase/client";
 // FINGERPRINT: sign-up enrolment
 import { confirmFingerprintOnDevice, saveFingerprintEnrolment } from "@/services/biometricService";
-
+// FACE: sign-up enrolment
+import { FaceEnrolCapture } from "@/components/FaceEnrolCapture";
+import { saveFaceEnrolment } from "@/services/faceService";
+ 
 export default function RegisterStudentScreen() {
   const router = useRouter();
   const registerStudent = useAuthStore((s) => s.registerStudent);
   const show = useToastStore((s) => s.show);
-
+ 
   const [fullName, setFullName] = useState("");
   const [studentNumber, setStudentNumber] = useState("");
   const [password, setPassword] = useState("password");
@@ -28,11 +34,15 @@ export default function RegisterStudentScreen() {
   const [courseId, setCourseId] = useState("");
   const [gender, setGender] = useState<"male" | "female" | "other">("female");
   const [busy, setBusy] = useState(false);
-
+ 
   // FINGERPRINT: "done" means the phone confirmed a fingerprint during this sign-up.
   const [fp, setFp] = useState<"idle" | "checking" | "done">("idle");
   const [fpMessage, setFpMessage] = useState<string | null>(null);
-
+ 
+  // FACE: holds the captured enrolment photo (base64) until the account is created.
+  const [faceImage, setFaceImage] = useState<string | null>(null);
+  const [faceOpen, setFaceOpen] = useState(false);
+ 
   async function handleRegisterFingerprint() {
     setFpMessage(null);
     setFp("checking");
@@ -49,15 +59,12 @@ export default function RegisterStudentScreen() {
       setFpMessage(e instanceof Error ? e.message : "Could not read your fingerprint. Try again.");
     }
   }
-
-
+ 
   const [faculties, setFaculties] = useState<any[]>([]);
   const [allCourses, setAllCourses] = useState<any[]>([]);
   const [loadingData, setLoadingData] = useState(true);
-  // const faculties = useMemo(() => mockDB.list("faculties"), []);
-  // const courses = useMemo(() => mockDB.list("courses").filter((c) => !facultyId || c.facultyId === facultyId), [facultyId]);
-
-useEffect(() => {
+ 
+  useEffect(() => {
     async function loadInstitutionData() {
       setLoadingData(true);
       try {
@@ -67,7 +74,7 @@ useEffect(() => {
             getAllFaculties(),
             getAllCourses()
           ]);
-
+ 
           console.log("LIVE FACULTIES:", fData);
           console.log("LIVE COURSES:", cData);
           setFaculties(fData);
@@ -85,7 +92,7 @@ useEffect(() => {
     }
     loadInstitutionData();
   }, []);
-
+ 
   const displayedCourses = useMemo(() => {
     return allCourses.filter((c) => {
       if (!facultyId) return true;
@@ -93,7 +100,7 @@ useEffect(() => {
       return c.faculty_id === facultyId || c.facultyId === facultyId;
     });
   }, [allCourses, facultyId]);
-
+ 
   return (
     <ScreenShell title="Create account" subtitle="STARS — student registration (simulation)" showBack>
       <View style={{ alignItems: "center", marginBottom: 14 }}>
@@ -104,7 +111,7 @@ useEffect(() => {
       <AppInput label="Student number" value={studentNumber} onChangeText={setStudentNumber} />
       <View style={{ height: 10 }} />
       <AppInput label="Password" value={password} onChangeText={setPassword} secureTextEntry />
-
+ 
       <View style={{ height: 14 }} />
       <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 8 }}>Gender</Text>
       <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
@@ -125,7 +132,7 @@ useEffect(() => {
           </Pressable>
         ))}
       </View>
-
+ 
       <View style={{ height: 16 }} />
       <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 8 }}>Faculty</Text>
       {loadingData ? (
@@ -141,34 +148,24 @@ useEffect(() => {
       )}
       <View style={{ height: 16 }} />
       <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 8 }}>Course</Text>
-      
-      {/* <View style={{ gap: 8 }}>
-        {courses.map((c) => (
-          <Pressable key={c.id} onPress={() => setCourseId(c.id)} style={{ padding: 12, borderRadius: 14, borderWidth: 1, borderColor: courseId === c.id ? colors.palette.primary : colors.palette.accent }}>
-            <Text style={{ color: colors.ink.default, fontWeight: "800" }}>{c.courseName}</Text>
-          </Pressable>
-        ))}
-      </View> */}
-
+ 
       {loadingData ? (
          <ActivityIndicator size="small" color={colors.palette.primary} style={{ alignSelf: "flex-start", marginVertical: 8 }} />
       ) : (
         <View style={{ gap: 8 }}>
-          {/* Fix: changed from 'courses.map' to 'displayedCourses.map' */}
           {displayedCourses.length === 0 && !!facultyId ? (
             <Text style={{ color: colors.palette.accent, fontStyle: "italic" }}>No courses found for this faculty.</Text>
           ) : (
             displayedCourses.map((c) => (
               <Pressable key={c.id} onPress={() => setCourseId(c.id)} style={{ padding: 12, borderRadius: 14, borderWidth: 1, borderColor: courseId === c.id ? colors.palette.primary : colors.palette.accent }}>
-                {/* Fix: Check for both snake_case and camelCase */}
                 <Text style={{ color: colors.ink.default, fontWeight: "800" }}>{c.course_name || c.courseName}</Text>
               </Pressable>
             ))
           )}
         </View>
       )}
-
-      {/* FINGERPRINT: required before the account can be created */}
+ 
+      {/* FINGERPRINT: first verification option */}
       <View style={{ height: 16 }} />
       <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 4 }}>Fingerprint</Text>
       <Text style={{ color: colors.ink.default, marginBottom: 8 }}>
@@ -183,19 +180,41 @@ useEffect(() => {
       {fpMessage ? (
         <Text style={{ color: "#C0392B", marginTop: 8 }}>{fpMessage}</Text>
       ) : null}
-
+ 
+      {/* FACIAL VERIFICATION: second option, alternative to fingerprint */}
+      <View style={{ height: 16 }} />
+      <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 4 }}>Facial verification</Text>
+      <Text style={{ color: colors.ink.default, marginBottom: 8 }}>
+        Prefer not to use a fingerprint? Register your face instead. You can also register both.
+      </Text>
+      <AppButton
+        title={faceImage ? "Face registered ✓" : "Register face"}
+        variant={faceImage ? "outline" : "accent"}
+        disabled={busy || !!faceImage}
+        onPress={() => setFaceOpen(true)}
+      />
+      <FaceEnrolCapture
+        visible={faceOpen}
+        onCancel={() => setFaceOpen(false)}
+        onCaptured={(img) => {
+          setFaceImage(img);
+          setFaceOpen(false);
+        }}
+      />
+ 
       <View style={{ height: 18 }} />
       <AppButton
         title={busy ? "Creating…" : "Create account"}
-        disabled={busy || fp !== "done" || !fullName.trim() || !studentNumber.trim() || !facultyId || !courseId}
+        // At least one verification method (fingerprint or face) is required.
+        disabled={busy || (fp !== "done" && !faceImage) || !fullName.trim() || !studentNumber.trim() || !facultyId || !courseId}
         onPress={async () => {
           setBusy(true);
           try {
             await registerStudent({ fullName, studentNumber, gender, facultyId, courseId, password });
-
+ 
             // FINGERPRINT: the account (and login session) exists now, so record the registration.
             // If this fails the account is still created; the lock screen asks them to register on next open.
-            if (isSupabaseEnabled()) {
+            if (isSupabaseEnabled() && fp === "done") {
               try {
                 await saveFingerprintEnrolment();
               } catch (enrolErr) {
@@ -207,7 +226,24 @@ useEffect(() => {
                 });
               }
             }
-
+ 
+            // FACE: save the captured face now that the student exists.
+            // If this fails the account is still created; they are asked to register their face on next open.
+            if (isSupabaseEnabled() && faceImage) {
+              try {
+                const studentId = useAuthStore.getState().user?.id;
+                if (!studentId) throw new Error("No student id after registration.");
+                await saveFaceEnrolment(studentId, faceImage);
+              } catch (faceErr) {
+                console.error("Face enrolment failed:", faceErr);
+                show({
+                  type: "info",
+                  title: "Face not saved",
+                  message: "Your account is ready. You will be asked to register your face the next time you open the app.",
+                });
+              }
+            }
+ 
             router.replace("/student/dashboard");
           } catch (e) {
             show({ type: "error", title: "Registration failed", message: e instanceof Error ? e.message : "Try again." });
