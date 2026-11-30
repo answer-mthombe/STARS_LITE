@@ -23,9 +23,11 @@ function base64ToBytes(base64: string): Uint8Array {
  * Saves the student's enrolment face so login can compare against it.
  * ASSUMPTIONS (adjust to match your project):
  *  - a private Storage bucket called "face-enrolments"
- *  - student_biometrics has student_id (text), face_image_path (text), face_enrolled_at (timestamptz)
+ *  - the path is recorded through the save_face_enrolment() database function
+ *    (migration 20261127090000_unlock_methods.sql), because students cannot write
+ *    to student_biometrics directly.
  */
-export async function saveFaceEnrolment(studentId: string, imageBase64: string) {
+export async function saveFaceEnrolment(_studentId: string, imageBase64: string) {
   const supabase = requireSupabaseClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in.");
@@ -37,11 +39,6 @@ export async function saveFaceEnrolment(studentId: string, imageBase64: string) 
     .upload(path, base64ToBytes(imageBase64), { contentType: "image/jpeg", upsert: true });
   if (uploadError) throw uploadError;
 
-  const { error: dbError } = await supabase
-    .from("student_biometrics")
-    .upsert(
-      { student_id: studentId, face_image_path: path, face_enrolled_at: new Date().toISOString() },
-      { onConflict: "student_id" },
-    );
+  const { error: dbError } = await supabase.rpc("save_face_enrolment", { p_path: path });
   if (dbError) throw dbError;
 }

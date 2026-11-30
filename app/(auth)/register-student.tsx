@@ -17,7 +17,13 @@ import { getAllCourses } from "@/services/supabase";
 import { getAllFaculties } from "@/services/supabase/facultyRepository";
 import { isSupabaseEnabled } from "@/supabase/client";
 // FINGERPRINT: sign-up enrolment
-import { confirmFingerprintOnDevice, saveFingerprintEnrolment } from "@/services/biometricService";
+import {
+  checkFingerprintAvailability,
+  confirmDeviceLockOnDevice,
+  confirmFingerprintOnDevice,
+  saveDeviceLockEnrolment,
+  saveFingerprintEnrolment,
+} from "@/services/biometricService";
 // FACE: sign-up enrolment
 import { FaceEnrolCapture } from "@/components/FaceEnrolCapture";
 import { saveFaceEnrolment } from "@/services/faceService";
@@ -38,6 +44,34 @@ export default function RegisterStudentScreen() {
   // FINGERPRINT: "done" means the phone confirmed a fingerprint during this sign-up.
   const [fp, setFp] = useState<"idle" | "checking" | "done">("idle");
   const [fpMessage, setFpMessage] = useState<string | null>(null);
+
+  // PHONE LOCK: third option, shown only when this phone cannot do fingerprint.
+  const [fpAvailable, setFpAvailable] = useState<boolean | null>(null);
+  const [lock, setLock] = useState<"idle" | "checking" | "done">("idle");
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    checkFingerprintAvailability()
+      .then((r) => setFpAvailable(r.ok))
+      .catch(() => setFpAvailable(false));
+  }, []);
+
+  async function handleRegisterPhoneLock() {
+    setLockMessage(null);
+    setLock("checking");
+    try {
+      const result = await confirmDeviceLockOnDevice("Confirm your phone lock to use it with STARS");
+      if (result.ok) {
+        setLock("done");
+      } else {
+        setLock("idle");
+        setLockMessage(result.message);
+      }
+    } catch (e) {
+      setLock("idle");
+      setLockMessage(e instanceof Error ? e.message : "Could not check your phone lock. Try again.");
+    }
+  }
  
   // FACE: holds the captured enrolment photo (base64) until the account is created.
   const [faceImage, setFaceImage] = useState<string | null>(null);
@@ -202,11 +236,30 @@ export default function RegisterStudentScreen() {
         }}
       />
  
+      {/* PHONE LOCK: third option, only offered when this phone has no usable fingerprint */}
+      {fpAvailable === false ? (
+        <>
+          <View style={{ height: 16 }} />
+          <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 4 }}>Phone lock</Text>
+          <Text style={{ color: colors.ink.default, marginBottom: 8 }}>
+            No fingerprint on this phone and cannot use the camera? Use your phone's own screen lock (PIN, pattern or
+            password) instead. You will use it to unlock the app every time you open it.
+          </Text>
+          <AppButton
+            title={lock === "done" ? "Phone lock confirmed ✓" : lock === "checking" ? "Waiting for phone lock…" : "Use my phone lock"}
+            variant={lock === "done" ? "outline" : "accent"}
+            disabled={busy || lock === "checking" || lock === "done"}
+            onPress={handleRegisterPhoneLock}
+          />
+          {lockMessage ? <Text style={{ color: "#C0392B", marginTop: 8 }}>{lockMessage}</Text> : null}
+        </>
+      ) : null}
+
       <View style={{ height: 18 }} />
       <AppButton
         title={busy ? "Creating…" : "Create account"}
-        // At least one verification method (fingerprint or face) is required.
-        disabled={busy || (fp !== "done" && !faceImage) || !fullName.trim() || !studentNumber.trim() || !facultyId || !courseId}
+        // At least one verification method (fingerprint, face or phone lock) is required.
+        disabled={busy || (fp !== "done" && !faceImage && lock !== "done") || !fullName.trim() || !studentNumber.trim() || !facultyId || !courseId}
         onPress={async () => {
           setBusy(true);
           try {
@@ -227,6 +280,21 @@ export default function RegisterStudentScreen() {
               }
             }
  
+            // PHONE LOCK: record that this student unlocks with the phone's own screen lock.
+            // (Skipped when a fingerprint was registered, which is the stronger method.)
+            if (isSupabaseEnabled() && lock === "done" && fp !== "done") {
+              try {
+                await saveDeviceLockEnrolment();
+              } catch (lockErr) {
+                console.error("Phone lock enrolment failed:", lockErr);
+                show({
+                  type: "info",
+                  title: "Phone lock not saved",
+                  message: "Your account is ready. You will be asked to confirm your phone lock the next time you open the app.",
+                });
+              }
+            }
+
             // FACE: save the captured face now that the student exists.
             // If this fails the account is still created; they are asked to register their face on next open.
             if (isSupabaseEnabled() && faceImage) {

@@ -7,16 +7,25 @@ import { colors } from "@/theme";
 import { useAuthStore } from "@/store/authStore";
 import { useAppLockStore } from "@/store/appLockStore";
 import {
+  checkDeviceLockAvailability,
   checkFingerprintAvailability,
-  getFingerprintEnrolled,
+  getUnlockStatus,
+  promptDeviceLock,
   promptFingerprint,
+  registerDeviceLockNow,
   registerFingerprintNow,
 } from "@/services/biometricService";
 
+type Mode = "fingerprint" | "device_lock";
+
 /**
  * Full-screen lock shown over the app whenever a signed-in STUDENT opens the app.
- * It asks for the fingerprint automatically; the student only reaches the
- * dashboard (and Join class) after the phone confirms the fingerprint.
+ * The student reaches the dashboard (and Join class) only after the phone confirms
+ * them, using the method they registered at sign-up:
+ *   - fingerprint  -> the phone's fingerprint prompt (no PIN fallback)
+ *   - device_lock  -> the phone's own screen lock (PIN / pattern / password)
+ *   - face         -> face check at app open is not built yet, so for now these students
+ *                     unlock with the phone's own security (same as device_lock)
  *
  * It does not appear right after sign-up or sign-in, because the student has
  * just proved who they are in this same app run.
@@ -33,7 +42,10 @@ export function FingerprintGate() {
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [needsRegister, setNeedsRegister] = useState(false);
+  // Set when the student has no registration on record and must register first.
+  const [registerMode, setRegisterMode] = useState<Mode | null>(null);
+  // How the unlock button should behave when pressed again.
+  const [promptMode, setPromptMode] = useState<Mode>("fingerprint");
   const runningRef = useRef(false);
 
   const isStudent = user?.role === "student";
@@ -50,60 +62,87 @@ export function FingerprintGate() {
     if (decided && !user && !unlocked) unlock();
   }, [decided, user, unlocked, unlock]);
 
+  const runPrompt = useCallback(
+    async (mode: Mode) => {
+      setPromptMode(mode);
+      const result =
+        mode === "fingerprint"
+          ? await promptFingerprint("Unlock STARS")
+          : await promptDeviceLock("Unlock STARS");
+      if (result.ok) unlock();
+      else setMessage(result.message);
+    },
+    [unlock]
+  );
+
   const tryUnlock = useCallback(async () => {
     if (runningRef.current) return;
     runningRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
-      const available = await checkFingerprintAvailability();
-      if (!available.ok) {
-        setMessage(available.message);
-        return;
+      // null = couldn't check the registration (offline / Supabase off): use what the phone offers.
+      const status = await getUnlockStatus();
+
+      if (status?.enrolled) {
+        setRegisterMode(null);
+        if (status.method === "fingerprint") {
+          const fp = await checkFingerprintAvailability();
+          if (!fp.ok) return setMessage(fp.message);
+          return await runPrompt("fingerprint");
+        }
+        // device_lock, or face (face check at app open isn't built yet)
+        const lock = await checkDeviceLockAvailability();
+        if (!lock.ok) return setMessage(lock.message);
+        return await runPrompt("device_lock");
       }
 
-      // No registration on record (e.g. it failed at sign-up) -> register first.
-      // `null` means we couldn't check (offline), so just use the phone's prompt.
-      const enrolled = await getFingerprintEnrolled();
-      if (enrolled === false) {
-        setNeedsRegister(true);
-        return;
+      if (status && !status.enrolled) {
+        // No registration on record (e.g. it failed at sign-up): register with the best method this phone has.
+        const fp = await checkFingerprintAvailability();
+        if (fp.ok) return setRegisterMode("fingerprint");
+        const lock = await checkDeviceLockAvailability();
+        if (lock.ok) return setRegisterMode("device_lock");
+        return setMessage(`${fp.message} ${lock.message}`);
       }
-      setNeedsRegister(false);
 
-      const result = await promptFingerprint("Unlock STARS");
-      if (result.ok) unlock();
-      else setMessage(result.message);
+      // Couldn't check: fingerprint if the phone has it, otherwise the phone lock.
+      setRegisterMode(null);
+      const fp = await checkFingerprintAvailability();
+      if (fp.ok) return await runPrompt("fingerprint");
+      const lock = await checkDeviceLockAvailability();
+      if (lock.ok) return await runPrompt("device_lock");
+      setMessage(`${fp.message} ${lock.message}`);
     } catch {
-      setMessage("Couldn't check your fingerprint. Try again.");
+      setMessage("Couldn't check your phone. Try again.");
     } finally {
       runningRef.current = false;
       setBusy(false);
     }
-  }, [unlock]);
+  }, [runPrompt]);
 
   const registerNow = useCallback(async () => {
-    if (runningRef.current) return;
+    if (runningRef.current || !registerMode) return;
     runningRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
-      const result = await registerFingerprintNow();
+      const result = registerMode === "fingerprint" ? await registerFingerprintNow() : await registerDeviceLockNow();
       if (result.ok) {
-        setNeedsRegister(false);
+        setRegisterMode(null);
         unlock();
       } else {
         setMessage(result.message);
       }
     } catch {
-      setMessage("Couldn't register your fingerprint. Try again.");
+      setMessage("Couldn't register. Try again.");
     } finally {
       runningRef.current = false;
       setBusy(false);
     }
-  }, [unlock]);
+  }, [registerMode, unlock]);
 
-  // Ask for the fingerprint automatically as soon as the lock screen appears.
+  // Ask automatically as soon as the lock screen appears.
   useEffect(() => {
     if (!locked) return;
     const t = setTimeout(() => {
@@ -113,6 +152,24 @@ export function FingerprintGate() {
   }, [locked, tryUnlock]);
 
   if (!locked) return null;
+
+  const body = registerMode
+    ? registerMode === "fingerprint"
+      ? "Register your fingerprint to continue. You will use it every time you open the app."
+      : "Use your phone's screen lock (PIN, pattern or password) to unlock STARS. You will use it every time you open the app."
+    : promptMode === "fingerprint"
+      ? "Use your fingerprint to open your student account."
+      : "Use your phone's screen lock to open your student account.";
+
+  const buttonTitle = busy
+    ? "Waiting…"
+    : registerMode === "fingerprint"
+      ? "Register fingerprint"
+      : registerMode === "device_lock"
+        ? "Use my phone lock"
+        : promptMode === "fingerprint"
+          ? "Unlock with fingerprint"
+          : "Unlock with phone lock";
 
   return (
     <View style={styles.overlay}>
@@ -124,9 +181,7 @@ export function FingerprintGate() {
             STARS is locked
           </AppText>
           <AppText variant="body" style={styles.body}>
-            {needsRegister
-              ? "Register your fingerprint to continue. You will use it every time you open the app."
-              : "Use your fingerprint to open your student account."}
+            {body}
           </AppText>
 
           {message ? (
@@ -137,20 +192,12 @@ export function FingerprintGate() {
 
           <View style={styles.actions}>
             <AppButton
-              title={
-                needsRegister
-                  ? busy
-                    ? "Waiting for fingerprint…"
-                    : "Register fingerprint"
-                  : busy
-                    ? "Waiting for fingerprint…"
-                    : "Unlock with fingerprint"
-              }
+              title={buttonTitle}
               variant="accent"
               size="lg"
               fullWidth
               disabled={busy}
-              onPress={needsRegister ? registerNow : tryUnlock}
+              onPress={registerMode ? registerNow : tryUnlock}
             />
             <View style={{ height: 10 }} />
             <AppButton title="Sign out" variant="outline" size="lg" fullWidth disabled={busy} onPress={logout} />
