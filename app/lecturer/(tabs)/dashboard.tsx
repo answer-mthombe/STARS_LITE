@@ -1,6 +1,6 @@
 
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { getDataSource } from "@/services/dataSource";
@@ -11,22 +11,13 @@ import {
   type LiveAttendanceSession,
 } from "@/services/supabase/attendanceRepository";
 
-import {
-  AppText,
-  Chip,
-  Row,
-  ScreenShell,
-  SectionHeader,
-  Spacer,
-  Stack,
-} from "@/components/ui";
-
-import { RoleQuickNav } from "@/components/navigation/RoleQuickNav";
+import { ScreenShell } from "@/components/ui/ScreenShell";
 import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
 import { mockDB } from "@/mockDB/mockDBService";
 import { useMockDbVersionStore } from "@/store/mockDbVersionStore";
 import type { ModuleModel } from "@/models/Module";
+import { colors } from "@/theme";
 
 export default function LecturerDashboard() {
   useRoleGuard("lecturer");
@@ -90,191 +81,273 @@ export default function LecturerDashboard() {
       ? user.fullName?.trim().split(/\s+/)[0] ?? "Lecturer"
       : "Lecturer";
 
+  const actionButtonStyle = {
+    minHeight: 44,
+    minWidth: 142,
+    borderRadius: 24,
+    alignItems: "center" as const,
+    justifyContent: "center" as const,
+    paddingHorizontal: 18,
+  };
+
+  const actionTextStyle = {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800" as const,
+  };
+
   return (
     <ScreenShell
       title={`Hi ${first}`}
-      subtitle="Manage your classroom attendance"
+      subtitle="Manage your modules and attendance"
     >
-      {/* LIVE ATTENDANCE */}
-      <SectionHeader title="Live attendance" overline />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 32 }}
+      >
+        {/* MY MODULES */}
+        <View style={{ marginBottom: 16 }}>
+          <Text
+            style={{
+              color: colors.ink.default,
+              fontSize: 19,
+              fontWeight: "900",
+            }}
+          >
+            My modules
+          </Text>
+        </View>
 
-      {live.length > 0 ? (
-        <Stack gap="sm" style={{ marginBottom: 20 }}>
-          {live.map((session) => (
-            <View
-              key={session.id}
+        {loading ? (
+          <Text
+            style={{
+              color: colors.ink.muted,
+              paddingVertical: 12,
+            }}
+          >
+            Loading your modules...
+          </Text>
+        ) : modules.length === 0 ? (
+          <View
+            style={{
+              backgroundColor: colors.palette.lightBg,
+              borderRadius: 18,
+              padding: 18,
+              borderWidth: 1,
+              borderColor: colors.border.subtle,
+            }}
+          >
+            <Text
               style={{
-                borderWidth: 1,
-                borderColor: "#A5D6A7",
-                borderRadius: 10,
-                padding: 14,
-                backgroundColor: "#F1F8E9",
+                color: colors.ink.default,
+                fontWeight: "800",
               }}
             >
-              <Row
-                style={{
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginBottom: 8,
-                }}
-              >
-                <AppText variant="body" style={{ fontWeight: "700" }}>
-                  {session.moduleCode}
-                </AppText>
+              No modules found
+            </Text>
 
-                <Chip label="LIVE" variant="accent" />
-              </Row>
+            <Text
+              style={{
+                color: colors.ink.muted,
+                fontSize: 13,
+                marginTop: 5,
+              }}
+            >
+              You are not currently assigned to any modules.
+            </Text>
+          </View>
+        ) : (
+          <View style={{ gap: 12, marginBottom: 20 }}>
+            {modules.map((module) => {
+              const activeSession = live.find(
+                (session) => session.moduleId === module.id
+              );
 
-              <AppText
-                variant="body"
-                style={{
-                  fontSize: 13,
-                  color: "#555",
-                  marginBottom: 12,
-                }}
-              >
-                {session.insideCount} of {session.totalStudents} students inside
-              </AppText>
+              return (
+                <View
+                  key={module.id}
+                  style={{
+                    backgroundColor: colors.palette.lightBg,
+                    borderWidth: 1,
+                    borderColor: colors.border.subtle,
+                    borderRadius: 18,
+                    padding: 16,
+                  }}
+                >
+                  {/* MODULE DETAILS */}
+                  <View>
+                    <Text
+                      style={{
+                        color: colors.ink.default,
+                        fontSize: 17,
+                        fontWeight: "900",
+                      }}
+                    >
+                      {module.moduleCode}
+                    </Text>
 
-              <Chip
-                label="Open live attendance"
-                variant="accent"
-                onPress={() =>
-                  router.push(
-                    `/lecturer/attendance/live/${session.id}` as never
-                  )
-                }
-              />
-            </View>
-          ))}
-        </Stack>
-      ) : (
+                    <Text
+                      style={{
+                        color: colors.ink.muted,
+                        fontSize: 13,
+                        marginTop: 4,
+                      }}
+                    >
+                      {module.moduleName}
+                    </Text>
+                  </View>
+
+                  {/* ACTIVE SESSION STATUS */}
+                  {activeSession ? (
+                    <View
+                      style={{
+                        backgroundColor: colors.palette.lightBg,
+                        borderWidth: 1,
+                        borderColor: colors.palette.accent,
+                        borderRadius: 14,
+                        padding: 12,
+                        marginTop: 14,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: colors.ink.default,
+                          fontWeight: "800",
+                          fontSize: 13,
+                        }}
+                      >
+                        Attendance is currently running
+                      </Text>
+
+                      <Text
+                        style={{
+                          color: colors.ink.muted,
+                          fontSize: 12,
+                          marginTop: 5,
+                        }}
+                      >
+                        {activeSession.insideCount} of{" "}
+                        {activeSession.totalStudents} students inside
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {/* BOTTOM-RIGHT ACTION */}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "flex-end",
+                      marginTop: 16,
+                    }}
+                  >
+                    <Pressable
+                      onPress={() =>
+                        activeSession
+                          ? router.push(
+                              `/lecturer/attendance/live/${activeSession.id}` as never
+                            )
+                          : router.push(
+                              `/lecturer/attendance/start/${module.id}` as never
+                            )
+                      }
+                      style={{
+                        ...actionButtonStyle,
+                        backgroundColor: activeSession
+                          ? colors.palette.accent
+                          : colors.palette.primary,
+                      }}
+                    >
+                      <Text style={actionTextStyle}>
+                        {activeSession
+                          ? "Open live attendance"
+                          : "Start Attendance"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {/* ATTENDANCE HISTORY */}
         <View
           style={{
-            backgroundColor: "#F4F6F8",
-            padding: 14,
-            borderRadius: 10,
-            marginBottom: 20,
-          }}
-        >
-          <AppText variant="body" style={{ color: "#687076" }}>
-            No attendance session is currently running.
-          </AppText>
-        </View>
-      )}
-
-      {/* HISTORY NAVIGATION ONLY */}
-      <SectionHeader title="Attendance records" overline />
-
-      <View
-        style={{
-          borderWidth: 1,
-          borderColor: "#E5E7EB",
-          borderRadius: 10,
-          padding: 15,
-          marginBottom: 22,
-          backgroundColor: "#FFFFFF",
-        }}
-      >
-        <AppText variant="body" style={{ fontWeight: "700", fontSize: 16 }}>
-          Attendance history
-        </AppText>
-
-        <AppText
-          variant="body"
-          style={{
-            fontSize: 13,
-            color: "#687076",
-            marginTop: 5,
+            marginTop: 8,
             marginBottom: 12,
           }}
         >
-          View completed attendance registers for all your modules.
-        </AppText>
+          <Text
+            style={{
+              color: colors.ink.default,
+              fontSize: 19,
+              fontWeight: "900",
+            }}
+          >
+            Attendance history
+          </Text>
+        </View>
 
-        <Chip
-          label="Open attendance history"
-          variant="accent"
-          onPress={() =>
-            router.push("/lecturer/attendance/history" as never)
-          }
-        />
-      </View>
+        <View
+          style={{
+            backgroundColor: colors.palette.lightBg,
+            borderWidth: 1,
+            borderColor: colors.border.subtle,
+            borderRadius: 18,
+            padding: 16,
+          }}
+        >
+          <Text
+            style={{
+              color: colors.ink.default,
+              fontWeight: "800",
+              fontSize: 15,
+            }}
+          >
+            Previous registers
+          </Text>
 
-      {/* MODULES */}
-      <SectionHeader title="My modules" overline />
+          <Text
+            style={{
+              color: colors.ink.muted,
+              fontSize: 13,
+              marginTop: 5,
+              marginBottom: 14,
+            }}
+          >
+            View and download completed class registers.
+          </Text>
 
-      {loading ? (
-        <AppText variant="body" style={{ color: "#687076" }}>
-          Loading your modules…
-        </AppText>
-      ) : modules.length === 0 ? (
-        <AppText variant="body" style={{ color: "#687076" }}>
-          You're not listed as a lecturer on any module yet.
-        </AppText>
-      ) : (
-        <Stack gap="sm">
-          {modules.map((module) => {
-            const activeSession = live.find(
-              (session) => session.moduleId === module.id
-            );
+          <Pressable
+            onPress={() =>
+              router.push("/lecturer/attendance/history" as never)
+            }
+            style={{
+              minHeight: 44,
+              borderWidth: 1,
+              borderColor: colors.border.subtle,
+              borderRadius: 24,
+              backgroundColor: colors.ink.inverse,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingHorizontal: 18,
+              alignSelf: "flex-start",
+            }}
+          >
+            <Text
+              style={{
+                color: colors.ink.default,
+                fontWeight: "800",
+                fontSize: 13,
+              }}
+            >
+              View previous registers
+            </Text>
+          </Pressable>
+        </View>
 
-            return (
-              <View
-                key={module.id}
-                style={{
-                  borderWidth: 1,
-                  borderColor: "#E5E7EB",
-                  borderRadius: 10,
-                  padding: 14,
-                  backgroundColor: "#FFFFFF",
-                }}
-              >
-                <AppText variant="body" style={{ fontWeight: "700" }}>
-                  {module.moduleCode}
-                </AppText>
-
-                <AppText
-                  variant="body"
-                  style={{
-                    fontSize: 13,
-                    color: "#687076",
-                    marginTop: 3,
-                    marginBottom: 12,
-                  }}
-                >
-                  {module.moduleName}
-                </AppText>
-
-                {activeSession ? (
-                  <Chip
-                    label="Open live attendance"
-                    variant="accent"
-                    onPress={() =>
-                      router.push(
-                        `/lecturer/attendance/live/${activeSession.id}` as never
-                      )
-                    }
-                  />
-                ) : (
-                  <Chip
-                    label="Start attendance"
-                    variant="accent"
-                    onPress={() =>
-                      router.push(
-                        `/lecturer/attendance/start/${module.id}` as never
-                      )
-                    }
-                  />
-                )}
-              </View>
-            );
-          })}
-        </Stack>
-      )}
-
-      <Spacer size="lg" />
-      <RoleQuickNav role="lecturer" />
+        <View style={{ height: 20 }} />
+      </ScrollView>
     </ScreenShell>
   );
 }

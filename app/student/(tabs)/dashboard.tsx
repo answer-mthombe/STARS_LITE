@@ -11,6 +11,8 @@ import {
 } from "@/services/supabase/studentAttendanceRepository";
 import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
+// PROXY ATTENDANCE: "classmate lost their phone" form
+import { ProxyAttendanceCard } from "@/components/ProxyAttendanceCard";
 import {
   AppText,
   Chip,
@@ -179,6 +181,9 @@ export default function StudentDashboard() {
                   onPress={() => joinSession(s.sessionId)}
                 />
               </Row>
+
+              {/* PROXY ATTENDANCE: lecturer must approve before the classmate shows as present */}
+              <ProxyAttendanceCard sessionId={s.sessionId} />
             </View>
           ))}
         </Stack>

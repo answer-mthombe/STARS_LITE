@@ -13,7 +13,6 @@ import {
   promptFingerprint,
   registerFingerprintNow,
 } from "@/services/biometricService";
-// FACE: unlock with the face the student registered
 import { getEnrolledMethod, saveFaceEnrolment, verifyFace } from "@/services/faceService";
 
 export function FingerprintGate() {
@@ -34,19 +33,15 @@ export function FingerprintGate() {
   // FACE
   const [mode, setMode] = useState<"fingerprint" | "face">("fingerprint");
   const [faceOpen, setFaceOpen] = useState(false);
-  // "verify" = compare with the saved face, "enrol" = no face saved yet, register one
   const [faceStep, setFaceStep] = useState<"verify" | "enrol">("verify");
 
   const isStudent = user?.role === "student";
-  // Locked from the very first render after the app loads, so the dashboard never flashes.
   const locked = status === "ready" && isStudent && (!decided || !unlocked);
 
-  // Decide once, when we first know who (if anyone) is signed in at app start.
   useEffect(() => {
     if (status === "ready" && !decided) decide(isStudent);
   }, [status, decided, isStudent, decide]);
 
-  // Signed out while locked: clear the lock so the next sign-in isn't blocked.
   useEffect(() => {
     if (decided && !user && !unlocked) unlock();
   }, [decided, user, unlocked, unlock]);
@@ -57,7 +52,6 @@ export function FingerprintGate() {
     setBusy(true);
     setMessage(null);
     try {
-      // FACE: if the student registered a face, use the camera instead of the fingerprint.
       const method = await getEnrolledMethod();
       if (method === "face") {
         setMode("face");
@@ -113,9 +107,8 @@ export function FingerprintGate() {
     }
   }, [unlock]);
 
-  // FACE: the camera took a photo. Either check it, or register it if none is saved yet.
   const handleFaceCaptured = useCallback(
-    async (faceDescriptor: number[]) => { // FIXED: Changed from string to number[]
+    async (faceDescriptor: number[]) => {
       setFaceOpen(false);
       setBusy(true);
       setMessage(null);
@@ -151,7 +144,6 @@ export function FingerprintGate() {
     setFaceOpen(true);
   }, []);
 
-  // Ask automatically as soon as the lock screen appears.
   useEffect(() => {
     if (!locked) return;
     const t = setTimeout(() => {
@@ -220,7 +212,6 @@ export function FingerprintGate() {
         </View>
       </SafeAreaView>
 
-      {/* FACE: camera screen, used to unlock or to register a missing face */}
       <FaceEnrolCapture
         visible={faceOpen}
         mode={faceStep === "enrol" ? "enrol" : "verify"}

@@ -6,6 +6,8 @@ import { stopBroadcast } from "@blunt-ly/ble-advertiser";
 import { Audio } from "expo-av";
 
 import { attendanceRepository } from "@/services/supabase/attendanceRepository";
+// PROXY ATTENDANCE: approve or reject "lost phone" requests
+import { ProxyRequestsPanel } from "@/components/ProxyRequestsPanel";
 
 import {
   AppText,
@@ -256,6 +258,9 @@ export default function LiveAttendanceScreen() {
         <Chip label={`⚪ ${notSeen} not seen`} variant="outline" />
         <Chip label={`Total ${total}`} variant="outline" />
       </Row>
+
+      {/* PROXY ATTENDANCE: only appears once a student has made a request */}
+      <ProxyRequestsPanel sessionId={sessionId} />
 
       <SectionHeader title="Students" overline />
 

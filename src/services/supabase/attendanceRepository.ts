@@ -31,6 +31,7 @@ export type SessionRosterStudent = {
 export type AttendanceSessionInfo = {
   id: string;
   expiresAt: string;
+  moduleId: string;
   isActive: boolean;
   active: boolean;
   endedAt: string | null;
@@ -182,27 +183,29 @@ export const attendanceRepository = {
   },
 
   async getAttendanceSession(
-    sessionId: string
-  ): Promise<AttendanceSessionInfo | null> {
-    const client = requireSupabaseClient();
+  sessionId: string
+): Promise<AttendanceSessionInfo | null> {
+  const client = requireSupabaseClient();
 
-    const { data, error } = await client
-      .from(TABLES.attendanceSessions)
-      .select("id, expires_at, is_active, active, ended_at")
-      .eq("id", sessionId)
-      .maybeSingle();
+  const { data, error } = await client
+    .from(TABLES.attendanceSessions)
+    .select("id, module_id, expires_at, is_active, active, ended_at")
+    .eq("id", sessionId)
+    .maybeSingle();
 
-    if (error) throw error;
-    if (!data) return null;
+  if (error) throw error;
+  if (!data) return null;
 
-    return {
-      id: data.id,
-      expiresAt: data.expires_at,
-      isActive: data.is_active === true,
-      active: data.active === true,
-      endedAt: data.ended_at ?? null,
-    };
-  },
+  return {
+    id: data.id,
+    moduleId: data.module_id,
+    expiresAt: data.expires_at,
+    isActive: data.is_active === true,
+    active: data.active === true,
+    endedAt: data.ended_at ?? null,
+  };
+},
+
 
   async getSessionLecturerMac(sessionId: string): Promise<string | null> {
     const client = requireSupabaseClient();
@@ -218,23 +221,54 @@ export const attendanceRepository = {
   },
 
   async endAttendanceSession(sessionId: string): Promise<void> {
-    const client = requireSupabaseClient();
-    const endedAt = new Date().toISOString();
+  const client = requireSupabaseClient();
 
-    const { error } = await client
-      .from(TABLES.attendanceSessions)
-      .update({
-        is_active: false,
-        active: false,
-        ended_at: endedAt,
-      })
-      .eq("id", sessionId);
+  // Get the module linked to this attendance session.
+  const { data: session, error: sessionError } = await client
+    .from(TABLES.attendanceSessions)
+    .select("id, module_id")
+    .eq("id", sessionId)
+    .maybeSingle();
 
-    if (error) {
-      console.error("[attendance] endAttendanceSession error:", error);
-      throw error;
-    }
-  },
+  if (sessionError) throw sessionError;
+
+  if (!session) {
+    throw new Error("Attendance session not found.");
+  }
+
+  const endedAt = new Date().toISOString();
+
+  // End the attendance session.
+  const { error: endError } = await client
+    .from(TABLES.attendanceSessions)
+    .update({
+      is_active: false,
+      active: false,
+      ended_at: endedAt,
+    })
+    .eq("id", sessionId);
+
+  if (endError) {
+    console.error("[attendance] endAttendanceSession error:", endError);
+    throw endError;
+  }
+
+  // Clear the module reference only if it still points to this session.
+  // This prevents an old session from clearing a newer session.
+  const { error: moduleError } = await client
+    .from(TABLES.modules)
+    .update({ active_session_id: null })
+    .eq("id", session.module_id)
+    .eq("active_session_id", sessionId);
+
+  if (moduleError) {
+    console.error(
+      "[attendance] Failed to clear module active session:",
+      moduleError
+    );
+    throw moduleError;
+  }
+},
 
   async recordPresenceEvent(
     sessionId: string,
