@@ -1,7 +1,6 @@
-
 import { useEffect, useRef, useState } from "react";
-import { PermissionsAndroid, Platform } from "react-native";
-import { BleManager, Device, State } from "react-native-ble-plx";
+import { AppState, PermissionsAndroid, Platform } from "react-native";
+import { BleManager, Device, ScanMode, State } from "react-native-ble-plx";
 
 import { studentAttendanceRepository } from "@/services/supabase/studentAttendanceRepository";
 
@@ -15,7 +14,7 @@ const BEACON_UUID = "E2C56DB5-DFFB-48D2-B060-D0F5A71096E0";
 const BEACON_MAJOR = 1;
 const BEACON_MINOR = 1;
 
-const RSSI_INSIDE_THRESHOLD = -60;
+const RSSI_INSIDE_THRESHOLD = -75;
 
 const EXIT_DEBOUNCE_MS = 12000;
 const BEACON_TIMEOUT_MS = 15000;
@@ -26,6 +25,18 @@ const MAX_RESTART_DELAY_MS = 15000;
 
 const ADVERTISEMENT_WATCHDOG_MS = 45000;
 const POST_RECOVERY_GRACE_MS = 15000;
+
+// --- Beacon-specific self-healing ---
+// If the beacon has not been seen for this long, restart the scan.
+const BEACON_SCAN_WATCHDOG_MS = 20000;
+// Restart the scan anyway this often, to beat Android's silent throttling.
+const PERIODIC_SCAN_REFRESH_MS = 120000;
+// Android allows only 5 scan starts per 30s, so keep restarts apart.
+const SOFT_RESTART_COOLDOWN_MS = 12000;
+// After this many soft restarts without seeing the beacon, rebuild the manager.
+const MAX_SOFT_RESTARTS_BEFORE_HARD = 3;
+// Limit UI updates from the very frequent advertisement callback.
+const UI_UPDATE_INTERVAL_MS = 1000;
 
 const BASE64_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -76,34 +87,28 @@ function decodeBase64(value: string): number[] {
 // ============================================
 
 function matchesStarsBeacon(device: Device): boolean {
-  const deviceName = (
-    device.name ||
-    device.localName ||
-    ""
-  ).trim();
-
-  // Name is a secondary matching method.
-  if (deviceName === BEACON_NAME) {
-    return true;
-  }
+  const deviceName = (device.name || device.localName || "").trim();
 
   if (!device.manufacturerData) {
-    return false;
+    // Name is a fallback only when manufacturer data is absent
+    // (e.g. when only the scan-response packet was received).
+    return deviceName === BEACON_NAME;
   }
 
   try {
     const bytes = decodeBase64(device.manufacturerData);
 
-    // iBeacon manufacturer data:
-    // 4C 00 = Apple company identifier
-    // 02 = iBeacon type
-    // 15 = iBeacon data length
+    // Format A: 4C 00 02 15 ...   Format B: 02 15 ...
+    let offset = 0;
+
+    if (bytes[0] === 0x4c && bytes[1] === 0x00) {
+      offset = 2;
+    }
+
     if (
-      bytes.length < 25 ||
-      bytes[0] !== 0x4c ||
-      bytes[1] !== 0x00 ||
-      bytes[2] !== 0x02 ||
-      bytes[3] !== 0x15
+      bytes.length < offset + 22 ||
+      bytes[offset] !== 0x02 ||
+      bytes[offset + 1] !== 0x15
     ) {
       return false;
     }
@@ -111,7 +116,7 @@ function matchesStarsBeacon(device: Device): boolean {
     const expectedUuid = BEACON_UUID.replace(/-/g, "").toLowerCase();
 
     const actualUuid = bytes
-      .slice(4, 20)
+      .slice(offset + 2, offset + 18)
       .map((byte) => byte.toString(16).padStart(2, "0"))
       .join("");
 
@@ -119,8 +124,8 @@ function matchesStarsBeacon(device: Device): boolean {
       return false;
     }
 
-    const major = (bytes[20] << 8) | bytes[21];
-    const minor = (bytes[22] << 8) | bytes[23];
+    const major = (bytes[offset + 18] << 8) | bytes[offset + 19];
+    const minor = (bytes[offset + 20] << 8) | bytes[offset + 21];
 
     return major === BEACON_MAJOR && minor === BEACON_MINOR;
   } catch (error) {
@@ -184,7 +189,6 @@ export function useBeaconScanner(
 
   const lastRssiRef = useRef<number | null>(null);
   const lastSeenAtRef = useRef<number | null>(null);
-
   const weakSinceRef = useRef<number | null>(null);
 
   const insideRef = useRef(false);
@@ -208,7 +212,6 @@ export function useBeaconScanner(
 
     let cancelled = false;
 
-    // The current manager can be replaced during recovery.
     let manager: BleManager | null = null;
 
     let scanOperational = false;
@@ -220,11 +223,19 @@ export function useBeaconScanner(
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
 
     let stateSubscription: { remove: () => void } | null = null;
+    let appStateSubscription: { remove: () => void } | null = null;
 
     let lastAnyAdvertisementAt: number | null = null;
-    let lastLoggedDevice = 0;
+    let lastLoggedBeacon = 0;
+    let lastUiUpdate = 0;
 
+    // Set only on a full (hard) scanner start. Used for the false-exit grace.
     let scanResumedAt = 0;
+
+    // Set on every scan start, hard or soft. Used by the beacon watchdog.
+    let scanRefreshedAt = 0;
+    let lastSoftRestartAt = 0;
+    let softRestartCount = 0;
 
     let restartDelay = INITIAL_RESTART_DELAY_MS;
 
@@ -251,10 +262,7 @@ export function useBeaconScanner(
     function disposeCurrentManager() {
       const oldManager = manager;
 
-      // Remove the reference BEFORE destroying it.
-      // This prevents another operation from reusing it.
       manager = null;
-
       scanOperational = false;
 
       if (stateSubscription) {
@@ -271,7 +279,7 @@ export function useBeaconScanner(
         try {
           oldManager.stopDeviceScan();
         } catch {
-          // The manager may already have stopped.
+          // Manager may already have stopped.
         }
 
         try {
@@ -281,10 +289,6 @@ export function useBeaconScanner(
         }
       }
     }
-
-    // ========================================
-    // CHECK WHETHER AN OPERATION IS CURRENT
-    // ========================================
 
     function isCurrent(
       currentManager: BleManager,
@@ -324,9 +328,7 @@ export function useBeaconScanner(
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
-
         let timeout: ReturnType<typeof setTimeout> | null = null;
-
         let subscription: { remove: () => void } | null = null;
 
         const finish = (error?: Error) => {
@@ -353,31 +355,26 @@ export function useBeaconScanner(
           finish(new Error("Timed out waiting for Bluetooth."));
         }, 20000);
 
-        subscription = currentManager.onStateChange(
-          (bluetoothState) => {
-            if (!isCurrent(currentManager, currentGeneration)) {
-              finish(new Error("Scanner startup cancelled."));
-              return;
-            }
+        subscription = currentManager.onStateChange((bluetoothState) => {
+          if (!isCurrent(currentManager, currentGeneration)) {
+            finish(new Error("Scanner startup cancelled."));
+            return;
+          }
 
-            if (bluetoothState === State.PoweredOn) {
-              finish();
-            } else if (
-              bluetoothState === State.Unsupported ||
-              bluetoothState === State.Unauthorized
-            ) {
-              finish(
-                new Error(`Bluetooth unavailable: ${bluetoothState}`)
-              );
-            }
-          },
-          true
-        );
+          if (bluetoothState === State.PoweredOn) {
+            finish();
+          } else if (
+            bluetoothState === State.Unsupported ||
+            bluetoothState === State.Unauthorized
+          ) {
+            finish(new Error(`Bluetooth unavailable: ${bluetoothState}`));
+          }
+        }, true);
       });
     }
 
     // ========================================
-    // AUTOMATIC RECOVERY
+    // HARD RECOVERY (rebuild the BLE manager)
     // ========================================
 
     function scheduleRecovery(reason: string) {
@@ -387,14 +384,13 @@ export function useBeaconScanner(
 
       console.warn("[STARS] Scheduling scanner recovery:", reason);
 
-      // Invalidate every callback belonging to the old manager.
       generation++;
 
-      // Destroy old manager. Recovery will create a NEW one.
       disposeCurrentManager();
 
       // A scanner failure is not proof that the student left.
       weakSinceRef.current = null;
+      softRestartCount = 0;
 
       setState((previous) => ({
         ...previous,
@@ -404,10 +400,7 @@ export function useBeaconScanner(
 
       const delay = restartDelay;
 
-      restartDelay = Math.min(
-        restartDelay * 2,
-        MAX_RESTART_DELAY_MS
-      );
+      restartDelay = Math.min(restartDelay * 2, MAX_RESTART_DELAY_MS);
 
       restartTimer = setTimeout(() => {
         restartTimer = null;
@@ -429,41 +422,154 @@ export function useBeaconScanner(
     ) {
       stateSubscription?.remove();
 
-      stateSubscription = currentManager.onStateChange(
-        (bluetoothState) => {
+      stateSubscription = currentManager.onStateChange((bluetoothState) => {
+        if (!isCurrent(currentManager, currentGeneration)) {
+          return;
+        }
+
+        console.log("[STARS] Bluetooth state:", bluetoothState);
+
+        if (
+          bluetoothState === State.PoweredOff ||
+          bluetoothState === State.Unauthorized ||
+          bluetoothState === State.Unsupported
+        ) {
+          scheduleRecovery(`Bluetooth state changed: ${bluetoothState}`);
+          return;
+        }
+
+        if (
+          bluetoothState === State.PoweredOn &&
+          !scanOperational &&
+          !startInProgress &&
+          !restartTimer
+        ) {
+          scheduleRecovery("Bluetooth became available again.");
+        }
+      }, true);
+    }
+
+    // ========================================
+    // BEGIN THE ACTUAL DEVICE SCAN
+    // (used by both the first start and soft restarts)
+    // ========================================
+
+    function beginDeviceScan(
+      currentManager: BleManager,
+      currentGeneration: number
+    ) {
+      currentManager.startDeviceScan(
+        null,
+        {
+          allowDuplicates: true,
+          // Low latency keeps Android from down-throttling the scan.
+          scanMode: ScanMode.LowLatency,
+        },
+        (error, device: Device | null) => {
           if (!isCurrent(currentManager, currentGeneration)) {
             return;
           }
 
-          console.log("[STARS] Bluetooth state:", bluetoothState);
-
-          if (
-            bluetoothState === State.PoweredOff ||
-            bluetoothState === State.Unauthorized ||
-            bluetoothState === State.Unsupported
-          ) {
-            scheduleRecovery(
-              `Bluetooth state changed: ${bluetoothState}`
-            );
-
+          if (error) {
+            console.error("[STARS] BLE scan error:", error.message);
+            scheduleRecovery(error.message);
             return;
           }
 
-          if (
-            bluetoothState === State.PoweredOn &&
-            !scanOperational &&
-            !startInProgress &&
-            !restartTimer
-          ) {
-            scheduleRecovery("Bluetooth became available again.");
+          if (!device) {
+            return;
           }
-        },
-        true
+
+          const now = Date.now();
+
+          lastAnyAdvertisementAt = now;
+
+          if (device.rssi == null) {
+            return;
+          }
+
+          // Cheap early exit for every non-STARS device.
+          if (!matchesStarsBeacon(device)) {
+            return;
+          }
+
+          const rssi = device.rssi;
+
+          lastRssiRef.current = rssi;
+          lastSeenAtRef.current = now;
+
+          // Beacon is healthy again.
+          softRestartCount = 0;
+
+          if (now - lastLoggedBeacon > 5000) {
+            console.log(`[STARS] STARS BEACON FOUND, RSSI: ${rssi}`);
+            lastLoggedBeacon = now;
+          }
+
+          // Throttle React re-renders.
+          if (now - lastUiUpdate >= UI_UPDATE_INTERVAL_MS) {
+            lastUiUpdate = now;
+
+            setState((previous) => ({
+              ...previous,
+              scanning: true,
+              rssi,
+              error: null,
+            }));
+          }
+        }
       );
     }
 
     // ========================================
-    // START SCANNING
+    // SOFT RESTART (stop + start scan, same manager)
+    // ========================================
+
+    function softRestartScan(reason: string) {
+      const currentManager = manager;
+
+      if (cancelled || !currentManager || !scanOperational || startInProgress) {
+        return;
+      }
+
+      const now = Date.now();
+
+      if (now - lastSoftRestartAt < SOFT_RESTART_COOLDOWN_MS) {
+        return;
+      }
+
+      lastSoftRestartAt = now;
+
+      console.log("[STARS] Soft-restarting scan:", reason);
+
+      const currentGeneration = generation;
+
+      try {
+        currentManager.stopDeviceScan();
+      } catch {
+        // Ignore: we are about to start again anyway.
+      }
+
+      // Small gap so Android registers the stop before the new start.
+      setTimeout(() => {
+        if (!isCurrent(currentManager, currentGeneration)) {
+          return;
+        }
+
+        try {
+          beginDeviceScan(currentManager, currentGeneration);
+          scanRefreshedAt = Date.now();
+          lastAnyAdvertisementAt = Date.now();
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Scan restart failed.";
+          scheduleRecovery(message);
+        }
+      }, 300);
+    }
+
+    // ========================================
+    // START SCANNING (full start)
     // ========================================
 
     async function startScan(): Promise<void> {
@@ -486,7 +592,6 @@ export function useBeaconScanner(
           );
         }
 
-        // Always create a fresh manager when no manager exists.
         if (!manager) {
           manager = new BleManager();
         }
@@ -494,99 +599,21 @@ export function useBeaconScanner(
         const currentManager = manager;
         const currentGeneration = ++generation;
 
-        monitorBluetoothState(
-          currentManager,
-          currentGeneration
-        );
+        monitorBluetoothState(currentManager, currentGeneration);
 
         console.log("[STARS] Waiting for Bluetooth...");
 
-        await waitForBluetooth(
-          currentManager,
-          currentGeneration
-        );
+        await waitForBluetooth(currentManager, currentGeneration);
 
         if (!isCurrent(currentManager, currentGeneration)) {
           return;
         }
 
-        console.log("[STARS] Bluetooth ready.");
-        console.log("[STARS] Looking for STARS iBeacon...");
+        console.log("[STARS] Bluetooth ready. Looking for STARS iBeacon...");
 
         lastAnyAdvertisementAt = Date.now();
 
-        currentManager.startDeviceScan(
-          null,
-          { allowDuplicates: true },
-          (error, device: Device | null) => {
-            if (
-              !isCurrent(currentManager, currentGeneration)
-            ) {
-              return;
-            }
-
-            if (error) {
-              console.error(
-                "[STARS] BLE scan error:",
-                error.message
-              );
-
-              scheduleRecovery(error.message);
-              return;
-            }
-
-            if (!device) {
-              return;
-            }
-
-            lastAnyAdvertisementAt = Date.now();
-
-            if (device.rssi == null) {
-              return;
-            }
-
-            const deviceName = (
-              device.name ||
-              device.localName ||
-              ""
-            ).trim();
-
-            if (Date.now() - lastLoggedDevice > 5000) {
-              console.log("[STARS] BLE DEVICE:", {
-                id: device.id,
-                name: device.name,
-                localName: device.localName,
-                rssi: device.rssi,
-                hasManufacturerData: !!device.manufacturerData,
-              });
-
-              lastLoggedDevice = Date.now();
-            }
-
-            // Match using the actual iBeacon UUID, major and minor.
-            // The device name is only a secondary matching method.
-            if (!matchesStarsBeacon(device)) {
-              return;
-            }
-
-            const rssi = device.rssi;
-            const now = Date.now();
-
-            lastRssiRef.current = rssi;
-            lastSeenAtRef.current = now;
-
-            console.log(
-              `[STARS] STARS BEACON FOUND: ${deviceName || "iBeacon"}, RSSI: ${rssi}`
-            );
-
-            setState((previous) => ({
-              ...previous,
-              scanning: true,
-              rssi,
-              error: null,
-            }));
-          }
-        );
+        beginDeviceScan(currentManager, currentGeneration);
 
         if (!isCurrent(currentManager, currentGeneration)) {
           try {
@@ -600,8 +627,9 @@ export function useBeaconScanner(
 
         scanOperational = true;
         scanResumedAt = Date.now();
+        scanRefreshedAt = scanResumedAt;
+        softRestartCount = 0;
 
-        // Reset the retry delay after a successful scan start.
         restartDelay = INITIAL_RESTART_DELAY_MS;
 
         setState((previous) => ({
@@ -629,7 +657,6 @@ export function useBeaconScanner(
 
         const lowerMessage = message.toLowerCase();
 
-        // Do not repeatedly request permissions.
         if (
           lowerMessage.includes("permission") ||
           lowerMessage.includes("unauthorized") ||
@@ -655,24 +682,19 @@ export function useBeaconScanner(
       }
 
       tickTimer = setInterval(async () => {
-        if (
-          cancelled ||
-          processingRef.current ||
-          !scanOperational
-        ) {
+        if (cancelled || processingRef.current || !scanOperational) {
           return;
         }
 
         const now = Date.now();
 
         // --------------------------------
-        // SCANNER HEALTH WATCHDOG
+        // WATCHDOG 1: no advertisements at all
         // --------------------------------
 
         if (
           lastAnyAdvertisementAt !== null &&
-          now - lastAnyAdvertisementAt >
-            ADVERTISEMENT_WATCHDOG_MS
+          now - lastAnyAdvertisementAt > ADVERTISEMENT_WATCHDOG_MS
         ) {
           scheduleRecovery(
             "No Bluetooth advertisements received. Restarting scanner."
@@ -681,17 +703,38 @@ export function useBeaconScanner(
           return;
         }
 
+        // --------------------------------
+        // WATCHDOG 2: beacon not seen although scanner is "running".
+        // This is the failure that required leaving and re-joining.
+        // --------------------------------
+
+        const lastSeenForWatchdog = lastSeenAtRef.current ?? 0;
+        const referenceTime = Math.max(lastSeenForWatchdog, scanRefreshedAt);
+
+        if (now - referenceTime > BEACON_SCAN_WATCHDOG_MS) {
+          softRestartCount++;
+
+          if (softRestartCount > MAX_SOFT_RESTARTS_BEFORE_HARD) {
+            scheduleRecovery(
+              "Beacon not detected after several scan restarts. Rebuilding scanner."
+            );
+            return;
+          }
+
+          softRestartScan("beacon not seen recently");
+        } else if (now - scanRefreshedAt > PERIODIC_SCAN_REFRESH_MS) {
+          // WATCHDOG 3: preventive refresh even while everything looks fine.
+          softRestartScan("periodic refresh");
+        }
+
         const rssi = lastRssiRef.current;
         const lastSeen = lastSeenAtRef.current;
 
         const beaconLost =
-          lastSeen === null ||
-          now - lastSeen > BEACON_TIMEOUT_MS;
+          lastSeen === null || now - lastSeen > BEACON_TIMEOUT_MS;
 
         const isInside =
-          !beaconLost &&
-          rssi !== null &&
-          rssi >= RSSI_INSIDE_THRESHOLD;
+          !beaconLost && rssi !== null && rssi >= RSSI_INSIDE_THRESHOLD;
 
         const wasInside = insideRef.current;
 
@@ -726,8 +769,7 @@ export function useBeaconScanner(
             if (cancelled) return;
 
             const eventType =
-              last?.eventType === "exit" ||
-              last?.eventType === "emergency"
+              last?.eventType === "exit" || last?.eventType === "emergency"
                 ? "re_entry"
                 : "check_in";
 
@@ -752,9 +794,7 @@ export function useBeaconScanner(
               error: null,
             }));
 
-            console.log(
-              `[STARS] CHECK-IN SUCCESS: ${eventType}, RSSI: ${rssi}`
-            );
+            console.log(`[STARS] CHECK-IN SUCCESS: ${eventType}, RSSI: ${rssi}`);
           } catch (error: unknown) {
             const message =
               error instanceof Error
@@ -785,13 +825,9 @@ export function useBeaconScanner(
             weakSinceRef.current = now;
           }
 
-          const weakDuration =
-            now - weakSinceRef.current;
+          const weakDuration = now - weakSinceRef.current;
 
-          if (
-            wasInside &&
-            weakDuration >= EXIT_DEBOUNCE_MS
-          ) {
+          if (wasInside && weakDuration >= EXIT_DEBOUNCE_MS) {
             processingRef.current = true;
 
             try {
@@ -837,11 +873,24 @@ export function useBeaconScanner(
             }
           }
         } else {
-          // Beacon signal recovered.
           weakSinceRef.current = null;
         }
       }, SCAN_TICK_MS);
     }
+
+    // ========================================
+    // APP FOREGROUND / BACKGROUND HANDLING
+    // ========================================
+
+    appStateSubscription = AppState.addEventListener("change", (next) => {
+      if (next === "active" && !cancelled) {
+        console.log("[STARS] App active again, refreshing scan.");
+
+        // Force the refresh even if the cooldown has not elapsed.
+        lastSoftRestartAt = 0;
+        softRestartScan("app returned to foreground");
+      }
+    });
 
     // ========================================
     // INITIALIZE
@@ -869,6 +918,9 @@ export function useBeaconScanner(
         clearTimeout(restartTimer);
         restartTimer = null;
       }
+
+      appStateSubscription?.remove();
+      appStateSubscription = null;
 
       disposeCurrentManager();
 
