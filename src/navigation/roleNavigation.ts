@@ -78,28 +78,41 @@ export const ROLE_HUB_NAV: Partial<Record<InstitutionRole, RoleNavItem[]>> = {
       href: "/lecturer/test-invigilate/test_demo_active",
     },
   ],
-  admin: [
-    {
-      label: "University analytics",
-      description: "Faculty bars, attendance trend, and enrolment breakdown.",
-      href: "/admin/analytics",
-    },
-    {
-      label: "Audit log",
-      description: "Privilege grants, proxies, sessions — full university scope.",
-      href: "/admin/audit-logs",
-    },
-    {
-      label: "Demo data & registers",
-      description: "Re-seed mock DB, open print-ready class and test PDFs.",
-      href: "/admin/seed",
-    },
-    {
-      label: "Grant privileges",
-      description: "Assign dean, HOD, lecturer roles (simulation).",
-      href: "/admin/seed",
-    },
-  ],
+  
+admin: [
+  {
+    label: "Manage Modules",
+    description: "Create, edit and manage university modules.",
+    href: "/admin/modules",
+  },
+  
+  {
+    label: "Manage Departments",
+    description: "Create and manage academic departments.",
+    href: "/admin/departments",
+  },
+  {
+    label: "Manage Faculties",
+    description: "Manage faculties and their departments.",
+    href: "/admin/faculties",
+  },
+  {
+    label: "University analytics",
+    description: "Faculty performance, attendance trends and enrolment.",
+    href: "/admin/analytics",
+  },
+  {
+    label: "Audit log",
+    description: "Review institutional privileges, sessions and attendance events.",
+    href: "/admin/audit-logs",
+  },
+  {
+    label: "Demo data & registers",
+    description: "Manage demo data and sample registers.",
+    href: "/admin/seed",
+  },
+],
+
   dean: [
     {
       label: "Faculty analytics",
