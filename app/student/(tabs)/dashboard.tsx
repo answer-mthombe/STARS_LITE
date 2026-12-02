@@ -18,6 +18,8 @@ import {
 
 import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
+// PROXY ATTENDANCE: "classmate lost their phone" form
+import { ProxyAttendanceCard } from "@/components/ProxyAttendanceCard";
 import { ScreenShell } from "@/components/ui/ScreenShell";
 import { colors } from "@/theme";
 
@@ -283,7 +285,10 @@ export default function StudentDashboard() {
                     </Text>
                   </Pressable>
                 </View>
-              </View>
+  
+              {/* PROXY ATTENDANCE: lecturer must approve before the classmate shows as present */}
+              <ProxyAttendanceCard sessionId={s.sessionId} />
+            </View>
             ))}
           </View>
         )}

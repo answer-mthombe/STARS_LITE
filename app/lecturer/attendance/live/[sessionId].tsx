@@ -6,6 +6,8 @@ import { stopBroadcast } from "@blunt-ly/ble-advertiser";
 import { Audio } from "expo-av";
 
 import { attendanceRepository } from "@/services/supabase/attendanceRepository";
+// PROXY ATTENDANCE: approve or reject "lost phone" requests
+import { ProxyRequestsPanel } from "@/components/ProxyRequestsPanel";
 import { ScreenShell } from "@/components/ui/ScreenShell";
 import { colors } from "@/theme";
 
@@ -273,28 +275,7 @@ export default function LiveAttendanceScreen() {
         </Text>
       </View>
 
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 10,
-          marginBottom: 20,
-        }}
-      >
-        <SummaryCard label="Inside" value={inside} color="#2E7D32" />
-        <SummaryCard label="On break" value={onBreak} color="#B7791F" />
-        <SummaryCard label="Left" value={left} color="#C0392B" />
-        <SummaryCard
-          label="Not seen"
-          value={notSeen}
-          color={colors.ink.muted}
-        />
-        <SummaryCard
-          label="Total"
-          value={total}
-          color={colors.ink.default}
-        />
-      </View>
+      
 
       <View
         style={{
