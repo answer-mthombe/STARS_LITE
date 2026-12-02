@@ -3,6 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppButton, AppText, StarsWordmark } from "@/components/ui";
+import { FaceEnrolCapture } from "@/components/FaceEnrolCapture";
 import { colors } from "@/theme";
 import { useAuthStore } from "@/store/authStore";
 import { useAppLockStore } from "@/store/appLockStore";
@@ -12,15 +13,9 @@ import {
   promptFingerprint,
   registerFingerprintNow,
 } from "@/services/biometricService";
+// FACE: unlock with the face the student registered
+import { getEnrolledMethod, saveFaceEnrolment, verifyFace } from "@/services/faceService";
 
-/**
- * Full-screen lock shown over the app whenever a signed-in STUDENT opens the app.
- * It asks for the fingerprint automatically; the student only reaches the
- * dashboard (and Join class) after the phone confirms the fingerprint.
- *
- * It does not appear right after sign-up or sign-in, because the student has
- * just proved who they are in this same app run.
- */
 export function FingerprintGate() {
   const status = useAuthStore((s) => s.status);
   const user = useAuthStore((s) => s.user);
@@ -35,6 +30,12 @@ export function FingerprintGate() {
   const [message, setMessage] = useState<string | null>(null);
   const [needsRegister, setNeedsRegister] = useState(false);
   const runningRef = useRef(false);
+
+  // FACE
+  const [mode, setMode] = useState<"fingerprint" | "face">("fingerprint");
+  const [faceOpen, setFaceOpen] = useState(false);
+  // "verify" = compare with the saved face, "enrol" = no face saved yet, register one
+  const [faceStep, setFaceStep] = useState<"verify" | "enrol">("verify");
 
   const isStudent = user?.role === "student";
   // Locked from the very first render after the app loads, so the dashboard never flashes.
@@ -56,14 +57,23 @@ export function FingerprintGate() {
     setBusy(true);
     setMessage(null);
     try {
+      // FACE: if the student registered a face, use the camera instead of the fingerprint.
+      const method = await getEnrolledMethod();
+      if (method === "face") {
+        setMode("face");
+        setNeedsRegister(false);
+        setFaceStep("verify");
+        setFaceOpen(true);
+        return;
+      }
+      setMode("fingerprint");
+
       const available = await checkFingerprintAvailability();
       if (!available.ok) {
         setMessage(available.message);
         return;
       }
 
-      // No registration on record (e.g. it failed at sign-up) -> register first.
-      // `null` means we couldn't check (offline), so just use the phone's prompt.
       const enrolled = await getFingerprintEnrolled();
       if (enrolled === false) {
         setNeedsRegister(true);
@@ -75,7 +85,7 @@ export function FingerprintGate() {
       if (result.ok) unlock();
       else setMessage(result.message);
     } catch {
-      setMessage("Couldn't check your fingerprint. Try again.");
+      setMessage("Couldn't check you. Try again.");
     } finally {
       runningRef.current = false;
       setBusy(false);
@@ -103,7 +113,45 @@ export function FingerprintGate() {
     }
   }, [unlock]);
 
-  // Ask for the fingerprint automatically as soon as the lock screen appears.
+  // FACE: the camera took a photo. Either check it, or register it if none is saved yet.
+  const handleFaceCaptured = useCallback(
+    async (faceDescriptor: number[]) => { // FIXED: Changed from string to number[]
+      setFaceOpen(false);
+      setBusy(true);
+      setMessage(null);
+      try {
+        if (faceStep === "enrol") {
+          const studentId = useAuthStore.getState().user?.id ?? "";
+          await saveFaceEnrolment(studentId, faceDescriptor);
+          setFaceStep("verify");
+          unlock();
+          return;
+        }
+
+        const result = await verifyFace(faceDescriptor);
+        if (result.passed) {
+          unlock();
+        } else if (result.notEnrolled) {
+          setFaceStep("enrol");
+          setMessage("No face is saved for this account yet. Register your face to continue.");
+        } else {
+          setMessage(result.message ?? "Your face did not match. Try again.");
+        }
+      } catch (e) {
+        setMessage(e instanceof Error ? e.message : "Couldn't check your face. Try again.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [faceStep, unlock],
+  );
+
+  const openFaceCamera = useCallback(() => {
+    setMessage(null);
+    setFaceOpen(true);
+  }, []);
+
+  // Ask automatically as soon as the lock screen appears.
   useEffect(() => {
     if (!locked) return;
     const t = setTimeout(() => {
@@ -113,6 +161,30 @@ export function FingerprintGate() {
   }, [locked, tryUnlock]);
 
   if (!locked) return null;
+
+  const isFace = mode === "face";
+
+  const bodyText = isFace
+    ? faceStep === "enrol"
+      ? "Register your face to continue. You will use it every time you open the app."
+      : "Use your face to open your student account."
+    : needsRegister
+      ? "Register your fingerprint to continue. You will use it every time you open the app."
+      : "Use your fingerprint to open your student account.";
+
+  const buttonTitle = busy
+    ? isFace
+      ? "Checking your face…"
+      : "Waiting for fingerprint…"
+    : isFace
+      ? faceStep === "enrol"
+        ? "Register face"
+        : "Unlock with face"
+      : needsRegister
+        ? "Register fingerprint"
+        : "Unlock with fingerprint";
+
+  const onMainPress = isFace ? openFaceCamera : needsRegister ? registerNow : tryUnlock;
 
   return (
     <View style={styles.overlay}>
@@ -124,9 +196,7 @@ export function FingerprintGate() {
             STARS is locked
           </AppText>
           <AppText variant="body" style={styles.body}>
-            {needsRegister
-              ? "Register your fingerprint to continue. You will use it every time you open the app."
-              : "Use your fingerprint to open your student account."}
+            {bodyText}
           </AppText>
 
           {message ? (
@@ -137,26 +207,26 @@ export function FingerprintGate() {
 
           <View style={styles.actions}>
             <AppButton
-              title={
-                needsRegister
-                  ? busy
-                    ? "Waiting for fingerprint…"
-                    : "Register fingerprint"
-                  : busy
-                    ? "Waiting for fingerprint…"
-                    : "Unlock with fingerprint"
-              }
+              title={buttonTitle}
               variant="accent"
               size="lg"
               fullWidth
               disabled={busy}
-              onPress={needsRegister ? registerNow : tryUnlock}
+              onPress={onMainPress}
             />
             <View style={{ height: 10 }} />
             <AppButton title="Sign out" variant="outline" size="lg" fullWidth disabled={busy} onPress={logout} />
           </View>
         </View>
       </SafeAreaView>
+
+      {/* FACE: camera screen, used to unlock or to register a missing face */}
+      <FaceEnrolCapture
+        visible={faceOpen}
+        mode={faceStep === "enrol" ? "enrol" : "verify"}
+        onCancel={() => setFaceOpen(false)}
+        onCaptured={handleFaceCaptured}
+      />
     </View>
   );
 }

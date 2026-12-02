@@ -190,7 +190,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const profile = await getUserProfileByUid(supabaseUid);
       
-      // ✨ Honor the role selected on the UI form if provided, otherwise fall back to database profile role
       const dbRole = profile ? normalizeRole(profile.role) : null;
       const role = requestedRole || dbRole || "student";
 
@@ -231,7 +230,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async ({ role, email, password }) => {
     if (isSupabaseEnabled()) {
       try {
-        const authUser = await signInWithEmailPassword(email, password);
+        // Ensure email is perfectly formatted (lowercased, no trailing spaces)
+        const cleanEmail = email.trim().toLowerCase();
+        
+        const authUser = await signInWithEmailPassword(cleanEmail, password);
         // Pass the user's selected UI role down so it overrides any database mismatches
         const liveUser = await get().fetchLiveProfile(authUser.id, role);
 
@@ -261,7 +263,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   registerStudent: async (args) => {
-    const email = `${args.studentNumber}@live.mut.ac.za`;
+    // Force exact email format used by the login screen
+    const email = `${args.studentNumber.trim()}@live.mut.ac.za`.toLowerCase();
 
     if (isSupabaseEnabled()) {
       try {

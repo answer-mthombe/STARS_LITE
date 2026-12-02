@@ -1,47 +1,83 @@
 import { requireSupabaseClient } from "@/supabase/client";
 
-const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-// Converts a base64 string into bytes, so no extra package is needed.
-function base64ToBytes(base64: string): Uint8Array {
-  const clean = base64.replace(/[^A-Za-z0-9+/]/g, "");
-  const bytes: number[] = [];
-  let buffer = 0;
-  let bits = 0;
-  for (let i = 0; i < clean.length; i++) {
-    buffer = (buffer << 6) | B64_CHARS.indexOf(clean[i]);
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((buffer >> bits) & 0xff);
-    }
+export async function getEnrolledMethod(): Promise<"face" | "fingerprint" | null | undefined> {
+  try {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase.from("student_biometrics").select("method").maybeSingle();
+    if (error) return undefined;
+    if (!data) return null;
+    return data.method === "face" ? "face" : "fingerprint";
+  } catch {
+    return undefined;
   }
-  return new Uint8Array(bytes);
 }
 
-/**
- * Saves the student's enrolment face so login can compare against it.
- * ASSUMPTIONS (adjust to match your project):
- *  - a private Storage bucket called "face-enrolments"
- *  - student_biometrics has student_id (text), face_image_path (text), face_enrolled_at (timestamptz)
- */
-export async function saveFaceEnrolment(studentId: string, imageBase64: string) {
+export async function verifyFace(faceDescriptor: number[]): Promise<{ passed: boolean; notEnrolled?: boolean; message?: string }> {
   const supabase = requireSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not signed in.");
+  const { data, error } = await supabase.functions.invoke("face-register", {
+    body: { action: "verify", face_descriptor: faceDescriptor },
+  });
 
-  const path = `${user.id}/enrolment.jpg`;
+  if (error) {
+    let code = "";
+    let message = error.message;
+    try {
+      const body = await (error as any).context.json();
+      code = body?.error ?? "";
+      if (body?.message) message = body.message;
+    } catch {}
+    if (code === "not_enrolled") return { passed: false, notEnrolled: true, message };
+    throw new Error(message);
+  }
+  return { passed: !!data?.passed, message: data?.message };
+}
 
-  const { error: uploadError } = await supabase.storage
-    .from("face-enrolments")
-    .upload(path, base64ToBytes(imageBase64), { contentType: "image/jpeg", upsert: true });
-  if (uploadError) throw uploadError;
+export async function verifyFaceForLogin(studentNumber: string, faceDescriptor: number[]): Promise<{ passed: boolean; notEnrolled?: boolean; message?: string }> {
+  const supabase = requireSupabaseClient();
+  const { data, error } = await supabase.functions.invoke("face-register", {
+    body: { action: "login-verify", student_number: studentNumber, face_descriptor: faceDescriptor },
+  });
 
-  const { error: dbError } = await supabase
-    .from("student_biometrics")
-    .upsert(
-      { student_id: studentId, face_image_path: path, face_enrolled_at: new Date().toISOString() },
-      { onConflict: "student_id" },
-    );
-  if (dbError) throw dbError;
+  if (error) {
+    let code = "";
+    let message = error.message;
+    try {
+      const body = await (error as any).context.json();
+      code = body?.error ?? "";
+      if (body?.message) message = body.message;
+    } catch {}
+    if (code === "not_enrolled") return { passed: false, notEnrolled: true, message };
+    throw new Error(message);
+  }
+  return { passed: !!data?.passed, message: data?.message };
+}
+
+export async function assertFaceNotRegistered(faceDescriptor: number[]) {
+  const supabase = requireSupabaseClient();
+  const { error } = await supabase.functions.invoke("face-register", {
+    body: { action: "check", face_descriptor: faceDescriptor },
+  });
+  if (error) {
+    let message = error.message;
+    try {
+      const body = await (error as any).context.json();
+      if (body?.message) message = body.message;
+    } catch {}
+    throw new Error(message);
+  }
+}
+
+export async function saveFaceEnrolment(_studentId: string, faceDescriptor: number[]) {
+  const supabase = requireSupabaseClient();
+  const { error } = await supabase.functions.invoke("face-register", {
+    body: { action: "enrol", face_descriptor: faceDescriptor },
+  });
+  if (error) {
+    let message = error.message;
+    try {
+      const body = await (error as any).context.json();
+      if (body?.message) message = body.message;
+    } catch {}
+    throw new Error(message);
+  }
 }
