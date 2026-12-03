@@ -1,6 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { stopBroadcast } from "@blunt-ly/ble-advertiser";
 import { Audio } from "expo-av";
@@ -8,16 +8,8 @@ import { Audio } from "expo-av";
 import { attendanceRepository } from "@/services/supabase/attendanceRepository";
 // PROXY ATTENDANCE: approve or reject "lost phone" requests
 import { ProxyRequestsPanel } from "@/components/ProxyRequestsPanel";
-
-import {
-  AppText,
-  Chip,
-  Row,
-  ScreenShell,
-  SectionHeader,
-  Spacer,
-  Stack,
-} from "@/components/ui";
+import { ScreenShell } from "@/components/ui/ScreenShell";
+import { colors } from "@/theme";
 
 type StudentStatus = {
   studentId: string;
@@ -43,6 +35,36 @@ function formatTime(seconds: number) {
   ).padStart(2, "0")}`;
 }
 
+function getRemainingSeconds(expiresAt: string): number {
+  return Math.max(
+    0,
+    Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000)
+  );
+}
+
+const cardStyle = {
+  backgroundColor: colors.palette.lightBg,
+  borderWidth: 1,
+  borderColor: colors.border.subtle,
+  borderRadius: 18,
+  padding: 16,
+};
+
+const actionButtonStyle = {
+  minHeight: 44,
+  minWidth: 142,
+  borderRadius: 24,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+  paddingHorizontal: 18,
+};
+
+const actionTextStyle = {
+  color: "#FFFFFF",
+  fontSize: 13,
+  fontWeight: "800" as const,
+};
+
 export default function LiveAttendanceScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -66,9 +88,7 @@ export default function LiveAttendanceScreen() {
   const prevLeftCountRef = useRef(0);
 
   const goToFinalRegister = useCallback(() => {
-    router.replace(
-      `/lecturer/attendance/final/${sessionId}` as never
-    );
+    router.replace(`/lecturer/attendance/final/${sessionId}` as never);
   }, [router, sessionId]);
 
   const closeSession = useCallback(
@@ -88,9 +108,7 @@ export default function LiveAttendanceScreen() {
 
         await attendanceRepository.endAttendanceSession(sessionId);
 
-        if (navigate) {
-          goToFinalRegister();
-        }
+        if (navigate) goToFinalRegister();
       } catch (e: any) {
         console.error("[STARS] Could not close session:", e);
         setError(e?.message ?? "Could not close the session.");
@@ -124,8 +142,6 @@ export default function LiveAttendanceScreen() {
       const expired =
         new Date(session.expiresAt).getTime() <= Date.now();
 
-      // Both flags must be true for a session to remain live.
-      // An expired or already-ended session goes to the final register.
       if (
         expired ||
         !session.isActive ||
@@ -152,33 +168,34 @@ export default function LiveAttendanceScreen() {
     return () => clearInterval(interval);
   }, [load]);
 
-  // Countdown is calculated from the stored expiry timestamp.
   useEffect(() => {
     if (!expiresAt || closingRef.current) return;
 
+    let timeout: ReturnType<typeof setTimeout>;
+
     const updateCountdown = () => {
-      const seconds = Math.max(
-        0,
-        Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000)
-      );
+      const now = Date.now();
+      const seconds = getRemainingSeconds(expiresAt);
 
       setRemainingSeconds(seconds);
 
       if (seconds <= 0) {
         void closeSession(true);
+        return;
       }
+
+      timeout = setTimeout(updateCountdown, 1000 - (now % 1000));
     };
 
     updateCountdown();
 
-    const interval = setInterval(updateCountdown, 1000);
-    return () => clearInterval(interval);
+    return () => clearTimeout(timeout);
   }, [expiresAt, closeSession]);
 
-  const inside = roster.filter((student) => student.status === "inside").length;
-  const onBreak = roster.filter((student) => student.status === "on_break").length;
-  const left = roster.filter((student) => student.status === "left").length;
-  const notSeen = roster.filter((student) => student.status === "not_seen").length;
+  const inside = roster.filter((s) => s.status === "inside").length;
+  const onBreak = roster.filter((s) => s.status === "on_break").length;
+  const left = roster.filter((s) => s.status === "left").length;
+  const notSeen = roster.filter((s) => s.status === "not_seen").length;
   const total = roster.length;
 
   useEffect(() => {
@@ -193,100 +210,181 @@ export default function LiveAttendanceScreen() {
     await closeSession(true);
   }
 
+  const timerWarning = remainingSeconds <= 60;
+
   return (
     <ScreenShell
       title="Live attendance"
       subtitle={
         lastSync
           ? `Last synced ${lastSync.toLocaleTimeString()}`
-          : "Syncing attendance…"
-      }
-      right={
-        <Chip
-          label={ending ? "Ending…" : "End session"}
-          variant="outline"
-          onPress={ending ? undefined : handleEnd}
-        />
+          : "Syncing attendance..."
       }
     >
       <View
         style={{
-          backgroundColor: remainingSeconds <= 60 ? "#FFF4E5" : "#F1F8E9",
-          borderRadius: 12,
-          padding: 16,
-          marginBottom: 18,
+          ...cardStyle,
+          marginBottom: 20,
+          borderColor: timerWarning ? "#F2C078" : colors.border.subtle,
         }}
       >
-        <AppText
-          variant="body"
+        <Text
           style={{
-            fontSize: 13,
-            color: "#555",
-            marginBottom: 5,
+            color: colors.ink.muted,
+            fontSize: 12,
+            fontWeight: "800",
+            letterSpacing: 0.5,
           }}
         >
           SESSION TIME REMAINING
-        </AppText>
+        </Text>
 
-        <AppText
-          variant="body"
+        <Text
           style={{
-            fontSize: 32,
-            fontWeight: "800",
-            color: remainingSeconds <= 60 ? "#B45309" : "#33691E",
+            color: timerWarning ? "#B45309" : colors.ink.default,
+            fontSize: 36,
+            fontWeight: "900",
+            marginTop: 5,
           }}
         >
           {formatTime(remainingSeconds)}
-        </AppText>
+        </Text>
 
-        <AppText
-          variant="body"
-          style={{ fontSize: 12, color: "#555", marginTop: 5 }}
+        <Text
+          style={{
+            color: colors.ink.muted,
+            fontSize: 12,
+            marginTop: 5,
+          }}
         >
           {expiresAt
             ? `Ends at ${new Date(expiresAt).toLocaleTimeString()}`
-            : "Loading session expiry…"}
-        </AppText>
+            : "Loading session expiry..."}
+        </Text>
       </View>
 
-      <SectionHeader title="Live summary" overline />
+      <View style={{ marginBottom: 12 }}>
+        <Text
+          style={{
+            color: colors.ink.default,
+            fontSize: 19,
+            fontWeight: "900",
+          }}
+        >
+          Live summary
+        </Text>
+      </View>
 
-      <Row gap="sm" style={{ flexWrap: "wrap", marginBottom: 16 }}>
-        <Chip label={`🟢 ${inside} inside`} variant="accent" />
-        <Chip label={`🟡 ${onBreak} on break`} variant="outline" />
-        <Chip label={`🔴 ${left} left`} variant="outline" />
-        <Chip label={`⚪ ${notSeen} not seen`} variant="outline" />
-        <Chip label={`Total ${total}`} variant="outline" />
-      </Row>
+      
 
-      {/* PROXY ATTENDANCE: only appears once a student has made a request */}
-      <ProxyRequestsPanel sessionId={sessionId} />
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: 12,
+        }}
+      >
+        <Text
+          style={{
+            color: colors.ink.default,
+            fontSize: 19,
+            fontWeight: "900",
+          }}
+        >
+          Students
+        </Text>
 
-      <SectionHeader title="Students" overline />
+        <Text style={{ color: colors.ink.muted, fontSize: 12 }}>
+          {roster.length} enrolled
+        </Text>
+      </View>
 
       {loading ? (
-        <AppText variant="body">Loading students…</AppText>
+        <Text style={{ color: colors.ink.muted }}>
+          Loading students...
+        </Text>
       ) : roster.length === 0 ? (
-        <AppText variant="body">No enrolled students were found.</AppText>
+        <View style={cardStyle}>
+          <Text style={{ color: colors.ink.muted }}>
+            No enrolled students were found.
+          </Text>
+        </View>
       ) : (
-        <Stack gap="sm">
+        <View style={{ gap: 10 }}>
           {roster.map((student) => (
             <StudentRow key={student.studentId} student={student} />
           ))}
-        </Stack>
+        </View>
       )}
 
       {error ? (
-        <AppText
-          variant="body"
-          style={{ color: "#C0392B", marginTop: 12 }}
-        >
+        <Text style={{ color: "#B42318", marginTop: 12 }}>
           {error}
-        </AppText>
+        </Text>
       ) : null}
 
-      <Spacer size="lg" />
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "flex-end",
+          marginTop: 20,
+        }}
+      >
+        <Pressable
+          onPress={handleEnd}
+          disabled={ending}
+          style={{
+            ...actionButtonStyle,
+            backgroundColor: colors.palette.primary,
+            opacity: ending ? 0.6 : 1,
+          }}
+        >
+          <Text style={actionTextStyle}>
+            {ending ? "Ending session..." : "End session"}
+          </Text>
+        </Pressable>
+      </View>
     </ScreenShell>
+  );
+}
+
+function SummaryCard({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: string;
+}) {
+  return (
+    <View
+      style={{
+        flexGrow: 1,
+        minWidth: "28%",
+        backgroundColor: colors.palette.lightBg,
+        borderWidth: 1,
+        borderColor: colors.border.subtle,
+        borderRadius: 16,
+        padding: 13,
+      }}
+    >
+      <Text style={{ color: colors.ink.muted, fontSize: 12 }}>
+        {label}
+      </Text>
+
+      <Text
+        style={{
+          color,
+          fontSize: 23,
+          fontWeight: "900",
+          marginTop: 3,
+        }}
+      >
+        {value}
+      </Text>
+    </View>
   );
 }
 
@@ -307,71 +405,80 @@ async function playAlarm() {
 }
 
 function StudentRow({ student }: { student: StudentStatus }) {
-  const statusLabel =
-    student.status === "inside"
-      ? "Inside"
-      : student.status === "on_break"
-        ? "On break"
-        : student.status === "left"
-          ? "Left"
-          : "Not seen";
-
-  const statusColor =
-    student.status === "inside"
-      ? "#2E7D32"
-      : student.status === "on_break"
-        ? "#B7791F"
-        : student.status === "left"
-          ? "#C0392B"
-          : "#687076";
+  const statusConfig = {
+    inside: {
+      label: "Inside",
+      color: "#2E7D32",
+      background: "#EAF5EC",
+    },
+    on_break: {
+      label: "On break",
+      color: "#9A6700",
+      background: "#FFF5DF",
+    },
+    left: {
+      label: "Left",
+      color: "#B42318",
+      background: "#FDECEC",
+    },
+    not_seen: {
+      label: "Not seen",
+      color: colors.ink.muted,
+      background: "#F0F2F4",
+    },
+  }[student.status];
 
   return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: "#E5E7EB",
-        borderRadius: 10,
-        padding: 13,
-        backgroundColor: "#FFFFFF",
-      }}
-    >
-      <Row
-  style={{
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  }}
->
+    <View style={{ ...cardStyle, padding: 14 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
         <View style={{ flex: 1 }}>
-          <AppText variant="body" style={{ fontWeight: "700" }}>
+          <Text
+            style={{
+              color: colors.ink.default,
+              fontSize: 14,
+              fontWeight: "900",
+            }}
+          >
             {student.fullName}
-          </AppText>
+          </Text>
 
-          <AppText
-            variant="body"
-            style={{ color: "#687076", fontSize: 12, marginTop: 3 }}
+          <Text
+            style={{
+              color: colors.ink.muted,
+              fontSize: 12,
+              marginTop: 4,
+            }}
           >
             {student.studentNumber}
-          </AppText>
+          </Text>
         </View>
 
-        <AppText
-          variant="body"
-          style={{ color: statusColor, fontWeight: "700" }}
+        <View
+          style={{
+            backgroundColor: statusConfig.background,
+            borderRadius: 20,
+            paddingHorizontal: 11,
+            paddingVertical: 7,
+          }}
         >
-          {statusLabel}
-        </AppText>
-      </Row>
-
-      <AppText
-        variant="body"
-        style={{ color: "#687076", fontSize: 11, marginTop: 7 }}
-      >
-        {student.lastEventAt
-          ? `Last event: ${new Date(student.lastEventAt).toLocaleTimeString()}`
-          : "No beacon event recorded"}
-        {student.lastRssi !== null ? `  •  RSSI ${student.lastRssi} dBm` : ""}
-      </AppText>
+          <Text
+            style={{
+              color: statusConfig.color,
+              fontSize: 11,
+              fontWeight: "900",
+            }}
+          >
+            {statusConfig.label}
+          </Text>
+        </View>
+      </View>
     </View>
   );
 }

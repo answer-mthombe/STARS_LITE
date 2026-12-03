@@ -1,6 +1,11 @@
 
 import { useCallback, useEffect, useState } from "react";
-import { View, ActivityIndicator } from "react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  Text,
+  View,
+} from "react-native";
 import { useRouter } from "expo-router";
 
 import {
@@ -8,17 +13,10 @@ import {
   type AttendanceHistoryModule,
 } from "@/services/supabase/attendanceRepository";
 
-import {
-  AppText,
-  Chip,
-  ScreenShell,
-  SectionHeader,
-  Spacer,
-  Stack,
-} from "@/components/ui";
-
+import { ScreenShell } from "@/components/ui/ScreenShell";
 import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
+import { colors } from "@/theme";
 
 export default function AttendanceHistoryScreen() {
   useRoleGuard("lecturer");
@@ -41,17 +39,12 @@ export default function AttendanceHistoryScreen() {
       setLoading(true);
       setError(null);
 
-      console.log("[STARS HISTORY] Loading history modules:", user.id);
-
       const result =
         await attendanceRepository.getAttendanceHistoryModules(user.id);
 
       setModules(result);
-
-      console.log("[STARS HISTORY] Modules loaded:", result.length);
     } catch (e: unknown) {
       console.error("[STARS HISTORY] Module list failed:", e);
-
       setError(
         e instanceof Error
           ? e.message
@@ -66,118 +59,187 @@ export default function AttendanceHistoryScreen() {
     void loadModules();
   }, [loadModules]);
 
+  const cardStyle = {
+    backgroundColor: colors.palette.lightBg,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+    borderRadius: 18,
+    padding: 16,
+  };
+
+  const buttonStyle = {
+    minHeight: 44,
+    borderRadius: 24,
+    alignItems: "center" as const,
+    justifyContent: "center" as const,
+    paddingHorizontal: 18,
+  };
+
   return (
     <ScreenShell
       title="Attendance history"
-      subtitle="Select a module to view its completed attendance sessions"
-      right={
-        <Chip
-          label="Back"
-          variant="outline"
-          onPress={() =>
-            router.replace("/lecturer/(tabs)/dashboard" as never)
-          }
-        />
-      }
+      subtitle="View and download previous class registers"
+      showBack
     >
-      {loading ? (
-        <View style={{ alignItems: "center", padding: 30 }}>
-          <ActivityIndicator size="large" color="#2563EB" />
-          <Spacer size="md" />
-          <AppText variant="body">Loading modules...</AppText>
-        </View>
-      ) : error ? (
-        <Stack gap="md">
-          <AppText variant="body" style={{ color: "#C0392B" }}>
-            {error}
-          </AppText>
-
-          <Chip
-            label="Try again"
-            variant="accent"
-            onPress={() => void loadModules()}
-          />
-        </Stack>
-      ) : modules.length === 0 ? (
-        <View
+      <View style={{ marginBottom: 16 }}>
+        <Text
           style={{
-            backgroundColor: "#F4F6F8",
-            borderRadius: 10,
-            padding: 16,
+            color: colors.ink.default,
+            fontSize: 19,
+            fontWeight: "900",
           }}
         >
-          <AppText variant="body" style={{ color: "#687076" }}>
-            No completed attendance sessions have been recorded yet.
-          </AppText>
+          Your modules
+        </Text>
+        <Text
+          style={{
+            color: colors.ink.muted,
+            fontSize: 13,
+            marginTop: 5,
+          }}
+        >
+          Select a module to view its completed sessions.
+        </Text>
+      </View>
+
+      {loading ? (
+        <View style={{ alignItems: "center", padding: 32 }}>
+          <ActivityIndicator
+            size="large"
+            color={colors.palette.primary}
+          />
+          <Text style={{ color: colors.ink.muted, marginTop: 12 }}>
+            Loading attendance history...
+          </Text>
+        </View>
+      ) : error ? (
+        <View style={cardStyle}>
+          <Text style={{ color: "#B42318", marginBottom: 14 }}>
+            {error}
+          </Text>
+
+          <Pressable
+            onPress={() => void loadModules()}
+            style={[
+              buttonStyle,
+              { backgroundColor: colors.palette.primary },
+            ]}
+          >
+            <Text style={{ color: "#FFFFFF", fontWeight: "900" }}>
+              Try again
+            </Text>
+          </Pressable>
+        </View>
+      ) : modules.length === 0 ? (
+        <View style={cardStyle}>
+          <Text
+            style={{
+              color: colors.ink.default,
+              fontWeight: "900",
+              fontSize: 15,
+            }}
+          >
+            No attendance history
+          </Text>
+          <Text
+            style={{
+              color: colors.ink.muted,
+              fontSize: 13,
+              marginTop: 6,
+            }}
+          >
+            Completed attendance sessions will appear here.
+          </Text>
         </View>
       ) : (
-        <Stack gap="md">
-          <SectionHeader title="Your modules" overline />
-
+        <View style={{ gap: 12 }}>
           {modules.map((module) => (
-            <View
-              key={module.moduleId}
-              style={{
-                borderWidth: 1,
-                borderColor: "#E5E7EB",
-                borderRadius: 10,
-                padding: 15,
-                backgroundColor: "#FFFFFF",
-              }}
-            >
-              <AppText
-                variant="body"
-                style={{ fontWeight: "700", marginBottom: 6 }}
+            <View key={module.moduleId} style={cardStyle}>
+              <Text
+                style={{
+                  color: colors.ink.default,
+                  fontSize: 17,
+                  fontWeight: "900",
+                }}
               >
                 {module.moduleCode}
-              </AppText>
+              </Text>
 
-              <AppText
-                variant="body"
-                style={{ color: "#687076", fontSize: 13 }}
+              <Text
+                style={{
+                  color: colors.ink.muted,
+                  fontSize: 13,
+                  marginTop: 5,
+                }}
               >
                 {module.totalSessions} completed{" "}
                 {module.totalSessions === 1 ? "session" : "sessions"}
-              </AppText>
+              </Text>
 
-              <AppText
-                variant="body"
+              <Text
                 style={{
-                  color: "#687076",
+                  color: colors.ink.muted,
                   fontSize: 12,
-                  marginTop: 4,
-                  marginBottom: 12,
+                  marginTop: 5,
+                  marginBottom: 14,
                 }}
               >
                 Latest:{" "}
                 {new Date(module.latestSessionDate).toLocaleDateString()}
-              </AppText>
+              </Text>
 
-              <Chip
-                label="View module history"
-                variant="accent"
-                onPress={() =>
-                  router.push(
-                    `/lecturer/attendance/module-history/${module.moduleId}` as never
-                  )
-                }
-              />
+              <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+                <Pressable
+                  onPress={() =>
+                    router.push(
+                      `/lecturer/attendance/module-history/${module.moduleId}` as never
+                    )
+                  }
+                  style={[
+                    buttonStyle,
+                    { backgroundColor: colors.palette.primary },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: "#FFFFFF",
+                      fontWeight: "900",
+                      fontSize: 13,
+                    }}
+                  >
+                    View module history
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           ))}
-        </Stack>
+        </View>
       )}
 
-      <Spacer size="lg" />
-
-      <Chip
-        label="Back to lecturer dashboard"
-        variant="outline"
+      <Pressable
         onPress={() =>
           router.replace("/lecturer/(tabs)/dashboard" as never)
         }
-      />
-
-      <Spacer size="lg" />
+        style={[
+          buttonStyle,
+          {
+            backgroundColor: colors.ink.inverse,
+            borderWidth: 1,
+            borderColor: colors.border.subtle,
+            marginTop: 18,
+          },
+        ]}
+      >
+        <Text
+          style={{
+            color: colors.ink.default,
+            fontWeight: "800",
+            fontSize: 13,
+          }}
+        >
+          Back to lecturer dashboard
+        </Text>
+      </Pressable>
     </ScreenShell>
   );
 }

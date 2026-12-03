@@ -1,21 +1,20 @@
 
 import { useEffect, useState } from "react";
-import { TextInput, View } from "react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { getModuleById } from "@/services/supabase/moduleRepository";
 import { attendanceRepository } from "@/services/supabase/attendanceRepository";
 import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
-
-import {
-  AppText,
-  Chip,
-  ScreenShell,
-  SectionHeader,
-  Spacer,
-  Stack,
-} from "@/components/ui";
+import { ScreenShell } from "@/components/ui/ScreenShell";
+import { colors } from "@/theme";
 
 const DURATIONS = [30, 45, 60, 90, 120];
 const MIN_DURATION = 1;
@@ -111,161 +110,282 @@ export default function StartAttendanceScreen() {
 
   const enrolledCount = module?.enrolledStudents?.length ?? 0;
 
+  const cardStyle = {
+    backgroundColor: colors.palette.lightBg,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 16,
+  };
+
+  const sectionTitleStyle = {
+    color: colors.ink.default,
+    fontSize: 17,
+    fontWeight: "900" as const,
+    marginBottom: 12,
+  };
+
+  const mutedTextStyle = {
+    color: colors.ink.muted,
+    fontSize: 13,
+  };
+
   return (
-    <ScreenShell title="Start attendance" subtitle="Set the session duration">
+    <ScreenShell
+      title="Start attendance"
+      subtitle="Configure your classroom attendance session"
+      showBack
+    >
       {loading ? (
-        <AppText variant="body">Loading module…</AppText>
+        <View style={{ alignItems: "center", padding: 32 }}>
+          <ActivityIndicator size="large" color={colors.palette.primary} />
+          <Text style={{ color: colors.ink.muted, marginTop: 12 }}>
+            Loading module...
+          </Text>
+        </View>
       ) : !module ? (
-        <AppText variant="body" style={{ color: "#C0392B" }}>
-          {error ?? "Module not found."}
-        </AppText>
+        <View style={cardStyle}>
+          <Text style={{ color: "#C0392B", fontWeight: "700" }}>
+            {error ?? "Module not found."}
+          </Text>
+        </View>
       ) : (
         <>
-          <SectionHeader title="Session details" overline />
+          <View style={cardStyle}>
+            <Text style={sectionTitleStyle}>Session details</Text>
 
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: "#E5E7EB",
-              borderRadius: 10,
-              padding: 16,
-              backgroundColor: "#FAFBFC",
-              marginBottom: 20,
-            }}
-          >
-            <AppText variant="body" style={{ fontWeight: "700", fontSize: 16 }}>
+            <Text
+              style={{
+                color: colors.ink.default,
+                fontSize: 19,
+                fontWeight: "900",
+              }}
+            >
               {module.moduleCode}
-            </AppText>
+            </Text>
 
-            <AppText
-              variant="body"
-              style={{ fontSize: 13, color: "#555", marginTop: 2 }}
-            >
+            <Text style={[mutedTextStyle, { marginTop: 5 }]}>
               {module.moduleName}
-            </AppText>
+            </Text>
 
-            <View style={{ height: 10 }} />
+            <View
+              style={{
+                height: 1,
+                backgroundColor: colors.border.subtle,
+                marginVertical: 15,
+              }}
+            />
 
-            <AppText variant="body" style={{ fontSize: 13, color: "#555" }}>
-              {enrolledCount} student{enrolledCount === 1 ? "" : "s"} enrolled
-            </AppText>
-            <AppText variant="body" style={{ fontSize: 13, color: "#555" }}>
-              STARS classroom beacon
-            </AppText>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View style={{ flex: 1 }}>
+                <Text style={mutedTextStyle}>Enrolled students</Text>
+                <Text
+                  style={{
+                    color: colors.ink.default,
+                    fontSize: 20,
+                    fontWeight: "900",
+                    marginTop: 3,
+                  }}
+                >
+                  {enrolledCount}
+                </Text>
+              </View>
+
+              <View style={{ alignItems: "flex-end" }}>
+                <Text style={mutedTextStyle}>Attendance method</Text>
+                <Text
+                  style={{
+                    color: colors.ink.default,
+                    fontWeight: "800",
+                    marginTop: 5,
+                  }}
+                >
+                  STARS Beacon
+                </Text>
+              </View>
+            </View>
           </View>
 
-          <SectionHeader title="Session duration" overline />
+          <View style={cardStyle}>
+            <Text style={sectionTitleStyle}>Session duration</Text>
+            <Text style={[mutedTextStyle, { marginBottom: 14 }]}>
+              Select a preset duration or enter a custom duration.
+            </Text>
 
-          <AppText
-            variant="body"
-            style={{ color: "#687076", fontSize: 13, marginBottom: 12 }}
-          >
-            Choose a duration or enter your own number of minutes.
-          </AppText>
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 10,
+              }}
+            >
+              {DURATIONS.map((minutes) => {
+                const selected =
+                  !customValue && durationMinutes === minutes;
 
-          <View
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              gap: 10,
-              marginBottom: 18,
-            }}
-          >
-            {DURATIONS.map((minutes) => (
-              <Chip
-                key={minutes}
-                label={`${minutes} min`}
-                variant={
-                  !customValue && durationMinutes === minutes
-                    ? "accent"
-                    : "outline"
-                }
-                onPress={() => {
-                  setDurationMinutes(minutes);
-                  setCustomDuration("");
-                  setError(null);
+                return (
+                  <Pressable
+                    key={minutes}
+                    onPress={() => {
+                      setDurationMinutes(minutes);
+                      setCustomDuration("");
+                      setError(null);
+                    }}
+                    style={{
+                      borderRadius: 24,
+                      paddingHorizontal: 17,
+                      paddingVertical: 11,
+                      backgroundColor: selected
+                        ? colors.palette.primary
+                        : colors.ink.inverse,
+                      borderWidth: 1,
+                      borderColor: selected
+                        ? colors.palette.primary
+                        : colors.border.subtle,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: selected
+                          ? "#FFFFFF"
+                          : colors.ink.default,
+                        fontWeight: "800",
+                        fontSize: 13,
+                      }}
+                    >
+                      {minutes} min
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text
+              style={{
+                color: colors.ink.default,
+                fontSize: 13,
+                fontWeight: "800",
+                marginTop: 20,
+                marginBottom: 8,
+              }}
+            >
+              Custom duration (minutes)
+            </Text>
+
+            <TextInput
+              value={customDuration}
+              onChangeText={(value) => {
+                setCustomDuration(value.replace(/[^0-9]/g, ""));
+                setError(null);
+              }}
+              placeholder="e.g. 75"
+              placeholderTextColor={colors.ink.muted}
+              keyboardType="number-pad"
+              editable={!busy}
+              style={{
+                borderWidth: 1,
+                borderColor: colors.border.subtle,
+                borderRadius: 14,
+                paddingHorizontal: 15,
+                paddingVertical: 13,
+                fontSize: 15,
+                color: colors.ink.default,
+                backgroundColor: colors.ink.inverse,
+              }}
+            />
+
+            <View
+              style={{
+                backgroundColor: colors.ink.inverse,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: colors.border.subtle,
+                padding: 14,
+                marginTop: 16,
+              }}
+            >
+              <Text
+                style={{
+                  color: colors.ink.default,
+                  fontWeight: "900",
+                  fontSize: 15,
                 }}
-              />
-            ))}
-          </View>
-
-          <AppText
-            variant="body"
-            style={{ fontWeight: "600", marginBottom: 8 }}
-          >
-            Custom duration (minutes)
-          </AppText>
-
-          <TextInput
-            value={customDuration}
-            onChangeText={(value) => {
-              setCustomDuration(value.replace(/[^0-9]/g, ""));
-              setError(null);
-            }}
-            placeholder="Enter minutes, e.g. 75"
-            keyboardType="number-pad"
-            editable={!busy}
-            style={{
-              borderWidth: 1,
-              borderColor: "#D5D9DE",
-              borderRadius: 10,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              fontSize: 16,
-              color: "#17202A",
-              backgroundColor: "#FFFFFF",
-              marginBottom: 16,
-            }}
-          />
-
-          <View
-            style={{
-              backgroundColor: "#F1F8E9",
-              borderRadius: 10,
-              padding: 14,
-              marginBottom: 18,
-            }}
-          >
-            <AppText
-              variant="body"
-              style={{ fontWeight: "700", color: "#33691E" }}
-            >
-              Selected duration: {effectiveDuration} minutes
-            </AppText>
-            <AppText
-              variant="body"
-              style={{ fontSize: 13, color: "#33691E", marginTop: 4 }}
-            >
-              Attendance closes automatically when the countdown reaches zero.
-            </AppText>
+              >
+                Selected duration: {effectiveDuration} minutes
+              </Text>
+              <Text style={[mutedTextStyle, { marginTop: 5 }]}>
+                Attendance closes automatically when the session expires.
+              </Text>
+            </View>
           </View>
 
           {error ? (
-            <AppText
-              variant="body"
-              style={{ color: "#C0392B", marginBottom: 12 }}
+            <View
+              style={{
+                backgroundColor: "#FDECEC",
+                borderRadius: 14,
+                padding: 13,
+                marginBottom: 14,
+              }}
             >
-              {error}
-            </AppText>
+              <Text style={{ color: "#B42318", fontSize: 13 }}>
+                {error}
+              </Text>
+            </View>
           ) : null}
 
-          <Stack gap="sm">
-            <Chip
-              label={busy ? "Starting session…" : "Start attendance"}
-              variant="accent"
-              onPress={busy ? undefined : handleStart}
-            />
+          <Pressable
+            onPress={handleStart}
+            disabled={busy}
+            style={{
+              minHeight: 50,
+              borderRadius: 26,
+              backgroundColor: busy
+                ? colors.ink.muted
+                : colors.palette.primary,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingHorizontal: 20,
+            }}
+          >
+            <Text
+              style={{
+                color: "#FFFFFF",
+                fontWeight: "900",
+                fontSize: 14,
+              }}
+            >
+              {busy ? "Starting session..." : "Start attendance"}
+            </Text>
+          </Pressable>
 
-            <Chip
-              label="Cancel"
-              variant="outline"
-              onPress={() => router.back()}
-            />
-          </Stack>
+          <Pressable
+            onPress={() => router.back()}
+            disabled={busy}
+            style={{
+              minHeight: 48,
+              borderRadius: 26,
+              borderWidth: 1,
+              borderColor: colors.border.subtle,
+              backgroundColor: colors.ink.inverse,
+              alignItems: "center",
+              justifyContent: "center",
+              marginTop: 10,
+            }}
+          >
+            <Text
+              style={{
+                color: colors.ink.default,
+                fontWeight: "800",
+                fontSize: 14,
+              }}
+            >
+              Cancel
+            </Text>
+          </Pressable>
         </>
       )}
-
-      <Spacer size="lg" />
     </ScreenShell>
   );
 }

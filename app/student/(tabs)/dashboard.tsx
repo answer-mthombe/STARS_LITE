@@ -1,27 +1,25 @@
 
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 import { useRouter } from "expo-router";
 
 import { requireSupabaseClient } from "@/supabase/client";
 import { TABLES } from "@/supabase/tables";
+
 import {
   studentAttendanceRepository,
   type ActiveSessionForStudent,
 } from "@/services/supabase/studentAttendanceRepository";
+
 import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
-// PROXY ATTENDANCE: "classmate lost their phone" form
-import { ProxyAttendanceCard } from "@/components/ProxyAttendanceCard";
-import {
-  AppText,
-  Chip,
-  Row,
-  ScreenShell,
-  SectionHeader,
-  Spacer,
-  Stack,
-} from "@/components/ui";
+import { ScreenShell } from "@/components/ui/ScreenShell";
+import { colors } from "@/theme";
 
 type EnrolledModule = {
   id: string;
@@ -49,7 +47,7 @@ export default function StudentDashboard() {
     try {
       const client = requireSupabaseClient();
 
-      // 1. Get modules enrolled by this student.
+      // Load enrolled modules.
       const { data: mods, error: modErr } = await client
         .from(TABLES.modules)
         .select("id, module_code, module_name")
@@ -65,7 +63,7 @@ export default function StudentDashboard() {
         }))
       );
 
-      // 2. Get active attendance sessions.
+      // Load active attendance sessions.
       const active =
         await studentAttendanceRepository.getActiveSessionsForStudent(
           user.id
@@ -82,167 +80,317 @@ export default function StudentDashboard() {
   }, [user?.id]);
 
   useEffect(() => {
-    load();
+    void load();
 
     const interval = setInterval(() => {
-      load();
+      void load();
     }, 5000);
 
     return () => clearInterval(interval);
   }, [load]);
 
-  // Open the selected attendance session.
+  // Open an attendance session.
   const joinSession = (rawSessionId: string | null | undefined) => {
     const sessionId = rawSessionId?.trim();
 
     if (!sessionId) {
       console.error("[STARS] Cannot join: session ID is empty.");
-      setError("This attendance session has an invalid ID. Please refresh.");
+      setError("Invalid attendance session. Please refresh.");
       return;
     }
 
     if (!user?.id) {
       console.error("[STARS] Cannot join: student ID is missing.");
-      setError("Your student account is not ready. Please sign in again.");
+      setError("Your account is not ready. Please sign in again.");
       return;
     }
 
-    console.log("[STARS] Opening attendance session:", sessionId);
-    console.log("[STARS] Current student ID:", user.id);
-
     router.push({
       pathname: "/student/join/[sessionId]",
-      params: {
-        sessionId: sessionId,
-      },
+      params: { sessionId },
     } as never);
   };
 
+  const first =
+    user?.role === "student"
+      ? user.fullName?.trim().split(/\s+/)[0] ?? "Student"
+      : "Student";
+
+  const actionButtonStyle = {
+    minHeight: 44,
+    minWidth: 142,
+    borderRadius: 24,
+    alignItems: "center" as const,
+    justifyContent: "center" as const,
+    paddingHorizontal: 18,
+  };
+
+  const actionTextStyle = {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800" as const,
+  };
+
+  const emptyCardStyle = {
+    backgroundColor: colors.palette.lightBg,
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+  };
+
+  const sectionTitleStyle = {
+    color: colors.ink.default,
+    fontSize: 19,
+    fontWeight: "900" as const,
+  };
+
+  const mutedTextStyle = {
+    color: colors.ink.muted,
+    fontSize: 13,
+  };
+
   return (
-    <ScreenShell title="My classes" subtitle="Join an active session">
-      <SectionHeader title="Active sessions" overline />
-
-      {loading ? (
-        <AppText variant="body" style={{ color: "#687076" }}>
-          Checking for sessions…
-        </AppText>
-      ) : sessions.length === 0 ? (
-        <View
-          style={{
-            backgroundColor: "#F4F6F8",
-            padding: 16,
-            borderRadius: 10,
-            marginBottom: 16,
-          }}
-        >
-          <AppText variant="body" style={{ color: "#687076" }}>
-            No active sessions right now. Your lecturer will start one when
-            class begins.
-          </AppText>
+    <ScreenShell
+      title={`Hi ${first}`}
+      subtitle="View your classes and join attendance"
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 32 }}
+      >
+        {/* ACTIVE SESSIONS */}
+        <View style={{ marginBottom: 16 }}>
+          <Text style={sectionTitleStyle}>
+            Active sessions
+          </Text>
         </View>
-      ) : (
-        <Stack gap="sm" style={{ marginBottom: 16 }}>
-          {sessions.map((s) => (
-            <View
-              key={s.sessionId}
+
+        {loading ? (
+          <Text
+            style={{
+              ...mutedTextStyle,
+              paddingVertical: 12,
+            }}
+          >
+            Checking for active sessions...
+          </Text>
+        ) : sessions.length === 0 ? (
+          <View style={{ ...emptyCardStyle, marginBottom: 20 }}>
+            <Text
               style={{
-                borderWidth: 1,
-                borderColor: "#A5D6A7",
-                borderRadius: 10,
-                padding: 16,
-                backgroundColor: "#F1F8E9",
+                color: colors.ink.default,
+                fontWeight: "800",
               }}
             >
-              <AppText
-                variant="body"
-                style={{ fontWeight: "700", fontSize: 16 }}
-              >
-                {s.moduleCode}
-              </AppText>
+              No active sessions
+            </Text>
 
-              <AppText
-                variant="body"
-                style={{ fontSize: 13, color: "#555", marginTop: 2 }}
-              >
-                {s.moduleName}
-              </AppText>
-
-              <AppText
-                variant="body"
-                style={{ fontSize: 12, color: "#687076", marginTop: 6 }}
-              >
-                Started {new Date(s.startedAt).toLocaleTimeString()}
-              </AppText>
-
-              <Row gap="sm" style={{ marginTop: 12 }}>
-                <Chip
-                  label="▶ Join class"
-                  variant="accent"
-                  onPress={() => joinSession(s.sessionId)}
-                />
-              </Row>
-
-              {/* PROXY ATTENDANCE: lecturer must approve before the classmate shows as present */}
-              <ProxyAttendanceCard sessionId={s.sessionId} />
-            </View>
-          ))}
-        </Stack>
-      )}
-
-      <SectionHeader title="My modules" overline />
-
-      {loading ? (
-        <AppText variant="body" style={{ color: "#687076" }}>
-          Loading…
-        </AppText>
-      ) : modules.length === 0 ? (
-        <View
-          style={{
-            backgroundColor: "#F4F6F8",
-            padding: 16,
-            borderRadius: 10,
-          }}
-        >
-          <AppText variant="body" style={{ color: "#687076" }}>
-            You're not enrolled in any modules yet. Ask your lecturer to add
-            you.
-          </AppText>
-        </View>
-      ) : (
-        <Stack gap="sm">
-          {modules.map((m) => (
-            <View
-              key={m.id}
+            <Text
               style={{
-                borderWidth: 1,
-                borderColor: "#E5E7EB",
-                borderRadius: 10,
-                padding: 14,
-                backgroundColor: "#FFFFFF",
+                ...mutedTextStyle,
+                marginTop: 5,
               }}
             >
-              <AppText variant="body" style={{ fontWeight: "600" }}>
-                {m.moduleCode}
-              </AppText>
-
-              <AppText
-                variant="body"
-                style={{ fontSize: 13, color: "#555", marginTop: 2 }}
+              Your lecturer will start an attendance session when class begins.
+            </Text>
+          </View>
+        ) : (
+          <View style={{ gap: 12, marginBottom: 20 }}>
+            {sessions.map((session) => (
+              <View
+                key={session.sessionId}
+                style={{
+                  backgroundColor: colors.palette.lightBg,
+                  borderWidth: 1,
+                  borderColor: colors.border.subtle,
+                  borderRadius: 18,
+                  padding: 16,
+                }}
               >
-                {m.moduleName}
-              </AppText>
-            </View>
-          ))}
-        </Stack>
-      )}
+                {/* MODULE DETAILS */}
+                <View>
+                  <Text
+                    style={{
+                      color: colors.ink.default,
+                      fontSize: 17,
+                      fontWeight: "900",
+                    }}
+                  >
+                    {session.moduleCode}
+                  </Text>
 
-      {error ? (
-        <AppText variant="body" style={{ color: "#C0392B", marginTop: 12 }}>
-          {error}
-        </AppText>
-      ) : null}
+                  <Text
+                    style={{
+                      ...mutedTextStyle,
+                      marginTop: 4,
+                    }}
+                  >
+                    {session.moduleName}
+                  </Text>
+                </View>
 
-      <Spacer size="lg" />
+                {/* SESSION STATUS */}
+                <View
+                  style={{
+                    backgroundColor: colors.palette.lightBg,
+                    borderWidth: 1,
+                    borderColor: colors.palette.accent,
+                    borderRadius: 14,
+                    padding: 12,
+                    marginTop: 14,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: colors.ink.default,
+                      fontWeight: "800",
+                      fontSize: 13,
+                    }}
+                  >
+                    Attendance is currently running
+                  </Text>
+
+                  <Text
+                    style={{
+                      ...mutedTextStyle,
+                      fontSize: 12,
+                      marginTop: 5,
+                    }}
+                  >
+                    Started{" "}
+                    {new Date(session.startedAt).toLocaleTimeString()}
+                  </Text>
+                </View>
+
+                {/* BOTTOM-RIGHT ACTION */}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "flex-end",
+                    marginTop: 16,
+                  }}
+                >
+                  <Pressable
+                    onPress={() => joinSession(session.sessionId)}
+                    style={{
+                      ...actionButtonStyle,
+                      backgroundColor: colors.palette.primary,
+                    }}
+                  >
+                    <Text style={actionTextStyle}>
+                      Join class
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* MY MODULES */}
+        <View
+          style={{
+            marginTop: 8,
+            marginBottom: 12,
+          }}
+        >
+          <Text style={sectionTitleStyle}>
+            My modules
+          </Text>
+        </View>
+
+        {loading ? (
+          <Text
+            style={{
+              ...mutedTextStyle,
+              paddingVertical: 12,
+            }}
+          >
+            Loading your modules...
+          </Text>
+        ) : modules.length === 0 ? (
+          <View style={emptyCardStyle}>
+            <Text
+              style={{
+                color: colors.ink.default,
+                fontWeight: "800",
+              }}
+            >
+              No modules found
+            </Text>
+
+            <Text
+              style={{
+                ...mutedTextStyle,
+                marginTop: 5,
+              }}
+            >
+              You're not enrolled in any modules yet. Ask your lecturer to add you.
+            </Text>
+          </View>
+        ) : (
+          <View style={{ gap: 12 }}>
+            {modules.map((module) => (
+              <View
+                key={module.id}
+                style={{
+                  backgroundColor: colors.palette.lightBg,
+                  borderWidth: 1,
+                  borderColor: colors.border.subtle,
+                  borderRadius: 18,
+                  padding: 16,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.ink.default,
+                    fontSize: 17,
+                    fontWeight: "900",
+                  }}
+                >
+                  {module.moduleCode}
+                </Text>
+
+                <Text
+                  style={{
+                    ...mutedTextStyle,
+                    marginTop: 4,
+                  }}
+                >
+                  {module.moduleName}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* ERROR MESSAGE */}
+        {error ? (
+          <View
+            style={{
+              backgroundColor: colors.palette.lightBg,
+              borderWidth: 1,
+              borderColor: "#E5B7B7",
+              borderRadius: 14,
+              padding: 12,
+              marginTop: 16,
+            }}
+          >
+            <Text
+              style={{
+                color: "#C0392B",
+                fontSize: 13,
+                fontWeight: "600",
+              }}
+            >
+              {error}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={{ height: 20 }} />
+      </ScrollView>
     </ScreenShell>
   );
 }
