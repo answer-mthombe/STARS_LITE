@@ -145,22 +145,30 @@ export default function RegisterStudentScreen() {
         onPress={async () => {
           setBusy(true);
           try {
+            // 1. Check if the face is already registered before creating the account
             if (isSupabaseEnabled() && faceDescriptor) {
               try {
                 await assertFaceNotRegistered(faceDescriptor);
               } catch (dupErr) {
                 const msg = dupErr instanceof Error ? dupErr.message : "";
-                if (/already registered/i.test(msg)) setFaceDescriptor(null);
+                // If it's a duplicate face, clear the scanned face and show the specific message
+                if (msg.toLowerCase().includes("already registered") || msg.toLowerCase().includes("cannot create a second account")) {
+                  setFaceDescriptor(null); 
+                  throw new Error("This face is already registered to another student. You cannot create a second account using the same face.");
+                }
                 throw dupErr;
               }
             }
 
+            // 2. Register the student
             await registerStudent({ fullName: fullName.trim(), studentNumber: studentNumber.trim(), gender, facultyId, courseId, password });
 
+            // 3. Save fingerprint if chosen
             if (isSupabaseEnabled() && fp === "done") {
               try { await saveFingerprintEnrolment(); } catch (e) { console.error(e); }
             }
 
+            // 4. Save face descriptor to database
             if (isSupabaseEnabled() && faceDescriptor) {
               try {
                 const sid = useAuthStore.getState().user?.id;
