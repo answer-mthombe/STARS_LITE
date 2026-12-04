@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import {
   Pressable,
@@ -20,6 +19,8 @@ import { useAuthStore } from "@/store/authStore";
 import { useRoleGuard } from "@/hooks/useRoleGuard";
 import { ScreenShell } from "@/components/ui/ScreenShell";
 import { colors } from "@/theme";
+// PROXY ATTENDANCE: "classmate lost their phone" form
+import { ProxyAttendanceCard } from "@/components/ProxyAttendanceCard";
 
 type EnrolledModule = {
   id: string;
@@ -283,6 +284,9 @@ export default function StudentDashboard() {
                     </Text>
                   </Pressable>
                 </View>
+
+                {/* PROXY ATTENDANCE: lecturer must approve before the classmate shows as present */}
+                <ProxyAttendanceCard sessionId={session.sessionId} />
               </View>
             ))}
           </View>

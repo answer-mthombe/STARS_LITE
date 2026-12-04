@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -276,6 +275,9 @@ export default function LiveAttendanceScreen() {
       </View>
 
       
+
+      {/* PROXY ATTENDANCE: only appears once a student has made a request */}
+      <ProxyRequestsPanel sessionId={sessionId} />
 
       <View
         style={{
