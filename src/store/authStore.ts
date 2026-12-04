@@ -60,10 +60,10 @@ export type AuthUser =
     };
 
 export type LoginArgs = {
-  role: UserRole;
+  role?: UserRole;
   email: string;
   password: string;
-}; 
+};
 
 export type RegisterStudentArgs = {
   fullName: string;
@@ -189,7 +189,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const profile = await getUserProfileByUid(supabaseUid);
-      
+
+      // The role stored on the account decides; a requested role is only used if given.
       const dbRole = profile ? normalizeRole(profile.role) : null;
       const role = requestedRole || dbRole || "student";
 
@@ -232,10 +233,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       try {
         // Ensure email is perfectly formatted (lowercased, no trailing spaces)
         const cleanEmail = email.trim().toLowerCase();
-        
+
         const authUser = await signInWithEmailPassword(cleanEmail, password);
-        // Pass the user's selected UI role down so it overrides any database mismatches
-        const liveUser = await get().fetchLiveProfile(authUser.id, role);
+        // No role is passed: the role stored on the account decides where the user goes.
+        const liveUser = await get().fetchLiveProfile(authUser.id);
 
         if (!liveUser) {
           await signOutSupabase();
@@ -247,7 +248,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
     }
 
-    const user = await mockAuthService.login({ role, email, password });
+    // Mock mode only: work out the role from the email.
+    const local = email.trim().toLowerCase();
+    const guessed: UserRole =
+      role ??
+      (local.endsWith("@live.mut.ac.za") ? "student"
+        : local.startsWith("admin@") ? "admin"
+        : local.startsWith("dean.") ? "dean"
+        : local.startsWith("hod.") ? "hod"
+        : "lecturer");
+    const user = await mockAuthService.login({ role: guessed, email, password });
     await authStorage.setItem(JSON.stringify(user));
     set({ user });
   },
@@ -271,7 +281,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const result = await registerStudentPipeline({ ...args, email });
         const mappedUser: AuthUser = {
           role: "student",
-          id: result.studentId, 
+          id: result.studentId,
           email: email,
           fullName: args.fullName,
         };
@@ -280,7 +290,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         set({ user: mappedUser });
         return;
       } catch (error: any) {
-        throw new Error(mapAuthError(error)); 
+        throw new Error(mapAuthError(error));
       }
     }
 
