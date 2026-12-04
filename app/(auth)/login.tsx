@@ -1,31 +1,21 @@
-import { useMemo, useState, useEffect, useCallback } from "react";
-import { View, Alert } from "react-native";
+import { useState, useEffect, useCallback } from "react";
+import { View, Alert, Image, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 
 import { mapAuthError } from "../../src/utils/supabase/mapAuthError";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  AppButton, AppInput, AppText, Chip, ChipPicker, ChipSelectGroup, 
+  AppButton, AppInput, AppText,
   InnovationLabFooter, LinkText, Stack, StarsWordmark,
 } from "@/components/ui";
 import { colors } from "@/theme";
 import { useAuthStore } from "@/store/authStore";
 import { useToastStore } from "@/store/toastStore";
-import type { UserRole } from "@/types/roles";
-import { INSTITUTION_ROLES } from "@/types/roles";
-import { DEMO_LOGIN_PRESETS } from "@/constants/demoLogins";
-import { studentEmail } from "@/services/studentEmail";
 
 import { FaceEnrolCapture } from "@/components/FaceEnrolCapture";
 import { getEnrolledMethod, verifyFaceForLogin } from "@/services/faceService";
 import { isSupabaseEnabled } from "@/supabase/client";
-
-const ROLE_DEFAULT_EMAIL: Record<UserRole, string> = {
-  student: "22001234@live.mut.ac.za", tutor: "22005678@live.mut.ac.za", 
-  lecturer: "mkhize@mut.ac.za", hod: "hod.it@mut.ac.za", 
-  dean: "dean.engineering@mut.ac.za", admin: "admin@mut.ac.za",
-};
 
 const ATTEMPTS_KEY = "@login_failed_attempts";
 
@@ -34,9 +24,8 @@ export default function LoginScreen() {
   const login = useAuthStore((s) => s.login);
   const show = useToastStore((s) => s.show);
 
-  const [role, setRole] = useState<UserRole>("student");
-  const [email, setEmail] = useState(ROLE_DEFAULT_EMAIL.student);
-  const [password, setPassword] = useState("password");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
 
@@ -46,13 +35,6 @@ export default function LoginScreen() {
   useEffect(() => {
     AsyncStorage.getItem(ATTEMPTS_KEY).then((s) => { if (s) setFailedAttempts(parseInt(s, 10)); });
   }, []);
-
-  const hint = useMemo(() => {
-    switch (role) {
-      case "student": return "Student: any seeded @live.mut.ac.za (e.g. 22001234) / password";
-      default: return "Password for all demo accounts: password";
-    }
-  }, [role]);
 
   const handleFaceCaptured = useCallback(async (descriptor: number[]) => {
     setFaceOpen(false);
@@ -77,27 +59,26 @@ export default function LoginScreen() {
     if (busy) return;
     setBusy(true);
 
-    // 1. Clean the email so it NEVER has a double domain
+    // A bare student number (no @) becomes a student email.
     let loginEmail = email.trim().toLowerCase();
-    if (role === "student" && !loginEmail.includes("@")) {
+    if (loginEmail && !loginEmail.includes("@")) {
       loginEmail = `${loginEmail}@live.mut.ac.za`;
     }
 
     try {
-      // 2. Try to login with Supabase
-      await login({ role, email: loginEmail, password });
-      
-      // 3. Login successful. Now check biometrics
-      if (isSupabaseEnabled() && role === "student") {
+      // The account's own role decides where this person goes.
+      await login({ email: loginEmail, password });
+
+      // Face check for students who registered a face.
+      const signedIn = useAuthStore.getState().user;
+      if (isSupabaseEnabled() && signedIn?.role === "student") {
         const method = await getEnrolledMethod();
-        
+
         if (method === "face") {
-          // Face is required -> open camera modal
-          const num = loginEmail.split("@")[0]; // Safely gets just the student number
+          const num = loginEmail.split("@")[0];
           setPendingStudentNumber(num);
           setFaceOpen(true);
         } else {
-          // Fingerprint or none -> proceed directly
           router.replace("/");
         }
       } else {
@@ -105,13 +86,12 @@ export default function LoginScreen() {
       }
     } catch (e: any) {
       setBusy(false);
-      // Show the exact error from Supabase
       const nextCount = failedAttempts + 1;
       setFailedAttempts(nextCount);
       await AsyncStorage.setItem(ATTEMPTS_KEY, nextCount.toString());
-      
+
       Alert.alert(
-        "Login Failed", 
+        "Login Failed",
         `Email sent: ${loginEmail}\n\nError: ${mapAuthError(e)}`
       );
     }
@@ -119,48 +99,41 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.palette.lightBg }} edges={["top", "left", "right"]}>
-      <View style={{ flex: 1, padding: 20, paddingBottom: 40 }}>
-        <View style={{ alignItems: "center", marginBottom: 8 }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ flexGrow: 1, padding: 20, paddingBottom: 40 }}
+      >
+        <View style={{ alignItems: "center", marginBottom: 12 }}>
           <StarsWordmark />
         </View>
 
-        <View style={{ flex: 1, justifyContent: "center", minHeight: 420 }}>
+        {/* Picture and sign-in form sit together as one group, centred on the screen */}
+        <View style={{ flex: 1, justifyContent: "center", paddingVertical: 16 }}>
+          <Image
+            source={require("../../assets/mut-picture.jpg")}
+            resizeMode="cover"
+            accessibilityLabel="Mangosuthu University of Technology entrance"
+            style={{ width: "100%", height: 160, borderRadius: 18, marginBottom: 20 }}
+          />
+
           <AppText variant="display">Sign in</AppText>
-          <AppText variant="body" style={{ marginTop: 8 }}>{hint}</AppText>
 
           <Stack gap="md" style={{ marginTop: 18 }}>
-            <ChipSelectGroup
-              options={INSTITUTION_ROLES}
-              value={role}
-              capitalize
-              onChange={(r) => {
-                setRole(r);
-                setEmail(ROLE_DEFAULT_EMAIL[r]);
-                setPassword("password");
-              }}
+            <AppInput
+              label="Email or student number"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              keyboardType="email-address"
             />
-
-            <AppInput label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" />
             <AppInput label="Password" value={password} onChangeText={setPassword} secureTextEntry />
 
-            <ChipPicker>
-              {DEMO_LOGIN_PRESETS.map((p) => (
-                <Chip
-                  key={`${p.role}-${p.email}`}
-                  label={p.label}
-                  variant="muted"
-                  onPress={() => {
-                    setRole(p.role);
-                    setEmail(p.email);
-                    setPassword("password");
-                  }}
-                />
-              ))}
-            </ChipPicker>
+            {/* ❌ REMOVED THE FORGOT PASSWORD LINK HERE */}
 
             <AppButton
               title={busy ? "Signing in…" : "Sign in"}
-              disabled={busy}
+              disabled={busy || !email.trim() || !password}
               fullWidth
               onPress={handleLogin}
             />
@@ -172,7 +145,7 @@ export default function LoginScreen() {
         </View>
 
         <InnovationLabFooter />
-      </View>
+      </ScrollView>
 
       <FaceEnrolCapture
         visible={faceOpen}
