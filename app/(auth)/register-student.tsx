@@ -13,9 +13,14 @@ import { useToastStore } from "@/store/toastStore";
 import { getAllCourses } from "@/services/supabase";
 import { getAllFaculties } from "@/services/supabase/facultyRepository";
 import { isSupabaseEnabled } from "@/supabase/client";
-import { confirmFingerprintOnDevice, saveFingerprintEnrolment } from "@/services/biometricService";
-import { FaceEnrolCapture } from "@/components/FaceEnrolCapture";
-import { assertFaceNotRegistered, saveFaceEnrolment } from "@/services/faceService";
+import { UnlockMethodChooser } from "@/components/UnlockMethodChooser";
+import {
+  saveChosenMethod,
+  setChosenMethod,
+  verifyMethodOnDevice,
+  UNLOCK_METHOD_LABEL,
+  type UnlockMethod,
+} from "@/unlock/chosenMethod";
 
 export default function RegisterStudentScreen() {
   const router = useRouter();
@@ -30,22 +35,30 @@ export default function RegisterStudentScreen() {
   const [gender, setGender] = useState<"male" | "female" | "other">("female");
   const [busy, setBusy] = useState(false);
 
-  const [fp, setFp] = useState<"idle" | "checking" | "done">("idle");
-  const [fpMessage, setFpMessage] = useState<string | null>(null);
+  // The one way this student will open the app: fingerprint or PIN.
+  const [method, setMethod] = useState<UnlockMethod | null>(null);
+  const [methodChecked, setMethodChecked] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [methodMessage, setMethodMessage] = useState<string | null>(null);
 
-  const [faceDescriptor, setFaceDescriptor] = useState<number[] | null>(null);
-  const [faceOpen, setFaceOpen] = useState(false);
+  function handlePickMethod(m: UnlockMethod) {
+    setMethod(m);
+    setMethodChecked(false);
+    setMethodMessage(null);
+  }
 
-  async function handleRegisterFingerprint() {
-    setFpMessage(null);
-    setFp("checking");
+  async function handleCheckMethod() {
+    if (!method) return;
+    setMethodMessage(null);
+    setChecking(true);
     try {
-      const result = await confirmFingerprintOnDevice("Register your fingerprint for STARS");
-      if (result.ok) setFp("done");
-      else { setFp("idle"); setFpMessage(result.message); }
+      const result = await verifyMethodOnDevice(method, `Confirm your ${UNLOCK_METHOD_LABEL[method]} for STARS`);
+      if (result.ok) setMethodChecked(true);
+      else setMethodMessage(result.message);
     } catch (e) {
-      setFp("idle");
-      setFpMessage(e instanceof Error ? e.message : "Could not read your fingerprint.");
+      setMethodMessage(e instanceof Error ? e.message : "Could not check your phone. Try again.");
+    } finally {
+      setChecking(false);
     }
   }
 
@@ -124,58 +137,43 @@ export default function RegisterStudentScreen() {
       )}
 
       <View style={{ height: 16 }} />
-      <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 4 }}>Fingerprint (optional)</Text>
-      <AppButton title={fp === "done" ? "Fingerprint registered ✓" : "Register fingerprint"} variant={fp === "done" ? "outline" : "accent"} disabled={busy || fp === "done"} onPress={handleRegisterFingerprint} />
-      {fpMessage ? <Text style={{ color: "#C0392B", marginTop: 8 }}>{fpMessage}</Text> : null}
-
-      <View style={{ height: 16 }} />
-      <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 4 }}>Facial verification (required)</Text>
-      <AppButton title={faceDescriptor ? "Face registered ✓" : "Register face"} variant={faceDescriptor ? "outline" : "accent"} disabled={busy || !!faceDescriptor} onPress={() => setFaceOpen(true)} />
-      
-      <FaceEnrolCapture
-        visible={faceOpen}
-        onCancel={() => setFaceOpen(false)}
-        onCaptured={(descriptor) => { setFaceDescriptor(descriptor); setFaceOpen(false); }}
+      <Text style={{ color: colors.palette.accent, fontWeight: "900", marginBottom: 4 }}>How will you open the app? (required)</Text>
+      <Text style={{ color: colors.ink.muted, marginBottom: 8 }}>Pick one. You will use it every time you open STARS.</Text>
+      <UnlockMethodChooser value={method} onChange={handlePickMethod} disabled={busy || checking} />
+      <View style={{ height: 10 }} />
+      <AppButton
+        title={
+          methodChecked
+            ? `${method ? UNLOCK_METHOD_LABEL[method] : ""} confirmed ✓`
+            : checking
+              ? "Checking…"
+              : "Confirm on this phone"
+        }
+        variant={methodChecked ? "outline" : "accent"}
+        disabled={busy || checking || !method || methodChecked}
+        onPress={handleCheckMethod}
       />
+      {methodMessage ? <Text style={{ color: "#C0392B", marginTop: 8 }}>{methodMessage}</Text> : null}
 
       <View style={{ height: 18 }} />
       <AppButton
         title={busy ? "Creating…" : "Create account"}
-        disabled={busy || !faceDescriptor || !fullName.trim() || !studentNumber.trim() || !facultyId || !courseId}
+        disabled={busy || !methodChecked || !fullName.trim() || !studentNumber.trim() || !facultyId || !courseId}
         onPress={async () => {
           setBusy(true);
           try {
-            // 1. Check if the face is already registered before creating the account
-            if (isSupabaseEnabled() && faceDescriptor) {
-              try {
-                await assertFaceNotRegistered(faceDescriptor);
-              } catch (dupErr) {
-                const msg = dupErr instanceof Error ? dupErr.message : "";
-                // If it's a duplicate face, clear the scanned face and show the specific message
-                if (msg.toLowerCase().includes("already registered") || msg.toLowerCase().includes("cannot create a second account")) {
-                  setFaceDescriptor(null); 
-                  throw new Error("This face is already registered to another student. You cannot create a second account using the same face.");
-                }
-                throw dupErr;
-              }
-            }
-
-            // 2. Register the student
+            // 1. Register the student
             await registerStudent({ fullName: fullName.trim(), studentNumber: studentNumber.trim(), gender, facultyId, courseId, password });
 
-            // 3. Save fingerprint if chosen
-            if (isSupabaseEnabled() && fp === "done") {
-              try { await saveFingerprintEnrolment(); } catch (e) { console.error(e); }
-            }
-
-            // 4. Save face descriptor to database
-            if (isSupabaseEnabled() && faceDescriptor) {
+            // 2. Save the unlock method the student chose
+            const sid = useAuthStore.getState().user?.id ?? "";
+            if (method) {
               try {
-                const sid = useAuthStore.getState().user?.id;
-                if (!sid) throw new Error("No student id after registration.");
-                await saveFaceEnrolment(sid, faceDescriptor);
-              } catch (faceErr: any) {
-                show({ type: "info", title: "Face not saved", message: faceErr?.message ?? "Try again later." });
+                await saveChosenMethod(sid, method);
+              } catch (saveErr: any) {
+                // Keep it on this phone so the lock screen still works; the server copy can be saved later.
+                await setChosenMethod(sid, method);
+                show({ type: "info", title: "Unlock method not saved online", message: saveErr?.message ?? "Try again later." });
               }
             }
 
