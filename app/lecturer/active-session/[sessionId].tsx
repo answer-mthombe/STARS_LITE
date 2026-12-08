@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
+import { Audio } from "expo-av";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { attendanceRepository } from "@/services/supabase/attendanceRepository";
@@ -22,8 +24,9 @@ type StudentStatus = {
   lastBreakAt: string | null;
 };
 
-const POLL_MS = 5000;
+const POLL_MS = 1000;
 const BREAK_LIMIT_MS = 7 * 60 * 1000;
+const ALARM_DURATION_MS = 3000;
 
 export default function LiveAttendanceScreen() {
   const router = useRouter();
@@ -42,13 +45,148 @@ export default function LiveAttendanceScreen() {
   const [error, setError] = useState<string | null>(null);
   const [ending, setEnding] = useState(false);
 
+  // Previous roster is used to identify NEW exits.
+  const previousRosterRef = useRef<Map<string, StudentStatus> | null>(
+    null
+  );
+
+  const alarmSoundRef = useRef<Audio.Sound | null>(null);
+  const alarmTimeoutRef =
+    useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  // ============================================
+  // PLAY ALARM
+  // ============================================
+
+  const playAlarm = useCallback(async () => {
+    try {
+      // Stop any previous alarm.
+      if (alarmTimeoutRef.current) {
+        clearTimeout(alarmTimeoutRef.current);
+        alarmTimeoutRef.current = null;
+      }
+
+      if (alarmSoundRef.current) {
+        const oldSound = alarmSoundRef.current;
+        alarmSoundRef.current = null;
+
+        await oldSound.stopAsync().catch(() => {});
+        await oldSound.unloadAsync().catch(() => {});
+      }
+
+      if (!mountedRef.current) return;
+
+      const { sound } = await Audio.Sound.createAsync(
+        require("../../../../assets/alarm.mp3.wav"),
+        {
+          shouldPlay: false,
+          volume: 1.0,
+        }
+      );
+
+      if (!mountedRef.current) {
+        await sound.unloadAsync().catch(() => {});
+        return;
+      }
+
+      alarmSoundRef.current = sound;
+
+      await sound.playAsync();
+
+      console.log("[STARS] NEW STUDENT EXIT DETECTED - ALARM PLAYING");
+
+      alarmTimeoutRef.current = setTimeout(async () => {
+        if (alarmSoundRef.current === sound) {
+          alarmSoundRef.current = null;
+
+          await sound.stopAsync().catch(() => {});
+          await sound.unloadAsync().catch(() => {});
+        }
+
+        alarmTimeoutRef.current = null;
+      }, ALARM_DURATION_MS);
+    } catch (e) {
+      console.error("[STARS] Alarm playback failed:", e);
+    }
+  }, []);
+
+  // ============================================
+  // DETECT NEW STUDENT EXITS
+  // ============================================
+
+  const detectNewExits = useCallback(
+    (currentRoster: StudentStatus[]) => {
+      const previousRoster = previousRosterRef.current;
+
+      // Do not alarm for students who were already marked
+      // as left when the lecturer first opens the page.
+      if (previousRoster === null) {
+        const initialMap = new Map<string, StudentStatus>();
+
+        currentRoster.forEach((student) => {
+          initialMap.set(student.studentId, student);
+        });
+
+        previousRosterRef.current = initialMap;
+        return;
+      }
+
+      let newExitDetected = false;
+
+      for (const student of currentRoster) {
+        const previous = previousRoster.get(student.studentId);
+
+        if (!previous) continue;
+
+        const newlyLeft =
+          student.status === "left" &&
+          previous.status !== "left";
+
+        const exitCountIncreased =
+          student.exitCount > previous.exitCount;
+
+        if (newlyLeft || exitCountIncreased) {
+          newExitDetected = true;
+
+          console.log(
+            `[STARS] Student exit detected: ${student.studentId}`
+          );
+        }
+      }
+
+      // Save the latest roster for the next comparison.
+      const nextMap = new Map<string, StudentStatus>();
+
+      currentRoster.forEach((student) => {
+        nextMap.set(student.studentId, student);
+      });
+
+      previousRosterRef.current = nextMap;
+
+      if (newExitDetected) {
+        void playAlarm();
+      }
+    },
+    [playAlarm]
+  );
+
+  // ============================================
+  // LOAD LIVE ROSTER
+  // ============================================
+
   const load = useCallback(async () => {
-    if (!sessionId || ending) return;
+    if (!sessionId || ending || loadingRef.current) return;
+
+    loadingRef.current = true;
 
     try {
-      // Check whether the session is still active before loading the roster.
       const session =
         await attendanceRepository.getAttendanceSession(sessionId);
+
+      if (!mountedRef.current) return;
 
       if (
         !session ||
@@ -59,9 +197,12 @@ export default function LiveAttendanceScreen() {
       ) {
         if (session) {
           await attendanceRepository.endAttendanceSession(sessionId);
-          router.replace(
-            `/lecturer/student-management/${session.moduleId}` as never
-          );
+
+          if (mountedRef.current) {
+            router.replace(
+              `/lecturer/student-management/${session.moduleId}` as never
+            );
+          }
         } else {
           setError("Attendance session not found.");
         }
@@ -72,26 +213,52 @@ export default function LiveAttendanceScreen() {
       const data =
         await attendanceRepository.getSessionRoster(sessionId);
 
+      if (!mountedRef.current) return;
+
+      // Detect exits before updating the displayed roster.
+      detectNewExits(data);
+
       setRoster(data);
       setLastSync(new Date());
       setError(null);
     } catch (e: any) {
-      console.error("Live roster load failed:", e);
-      setError(e?.message ?? "Failed to load roster");
+      console.error("[STARS] Live roster load failed:", e);
+
+      if (mountedRef.current) {
+        setError(e?.message ?? "Failed to load roster");
+      }
     } finally {
+      loadingRef.current = false;
+
+      if (!mountedRef.current) return;
+
       setLoading(false);
     }
-  }, [sessionId, ending, router]);
+  }, [sessionId, ending, router, detectNewExits]);
+
+  // ============================================
+  // START LIVE MONITORING
+  // ============================================
 
   useEffect(() => {
+    mountedRef.current = true;
+
     if (!sessionId || ending) return;
 
-    load();
+    void load();
 
-    const interval = setInterval(load, POLL_MS);
+    const interval = setInterval(() => {
+      void load();
+    }, POLL_MS);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+    };
   }, [load, sessionId, ending]);
+
+  // ============================================
+  // STUDENT COUNTS
+  // ============================================
 
   const inside = roster.filter(
     (s) => s.status === "inside"
@@ -112,6 +279,10 @@ export default function LiveAttendanceScreen() {
   const total = roster.length;
   const hasAlerts = left > 0;
 
+  // ============================================
+  // BREAK MONITORING
+  // ============================================
+
   const now = Date.now();
 
   const expiredBreaks = roster.filter(
@@ -121,6 +292,10 @@ export default function LiveAttendanceScreen() {
       now - new Date(s.lastBreakAt).getTime() > BREAK_LIMIT_MS
   );
 
+  // ============================================
+  // END SESSION
+  // ============================================
+
   async function handleEnd() {
     if (!sessionId || ending) return;
 
@@ -128,7 +303,6 @@ export default function LiveAttendanceScreen() {
     setError(null);
 
     try {
-      // Get the module ID before ending the session.
       const session =
         await attendanceRepository.getAttendanceSession(sessionId);
 
@@ -136,20 +310,45 @@ export default function LiveAttendanceScreen() {
         throw new Error("Attendance session not found.");
       }
 
-      // End session and clear the module's active session reference.
       await attendanceRepository.endAttendanceSession(sessionId);
 
-      // Return to the same module's Manage Students page.
       router.replace(
         `/lecturer/student-management/${session.moduleId}` as never
       );
     } catch (e: any) {
-      console.error("End session failed:", e);
+      console.error("[STARS] End session failed:", e);
 
       setError(e?.message ?? "Failed to end session");
       setEnding(false);
     }
   }
+
+  // ============================================
+  // CLEANUP
+  // ============================================
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+
+      if (alarmTimeoutRef.current) {
+        clearTimeout(alarmTimeoutRef.current);
+        alarmTimeoutRef.current = null;
+      }
+
+      const sound = alarmSoundRef.current;
+      alarmSoundRef.current = null;
+
+      if (sound) {
+        void sound.stopAsync().catch(() => {});
+        void sound.unloadAsync().catch(() => {});
+      }
+    };
+  }, []);
+
+  // ============================================
+  // UI
+  // ============================================
 
   return (
     <ScreenShell
@@ -301,6 +500,10 @@ export default function LiveAttendanceScreen() {
     </ScreenShell>
   );
 }
+
+// ============================================
+// STUDENT ROW
+// ============================================
 
 function StudentRow({
   student,
