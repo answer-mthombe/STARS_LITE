@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { View, Alert, Image, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -13,10 +13,6 @@ import { colors } from "@/theme";
 import { useAuthStore } from "@/store/authStore";
 import { useToastStore } from "@/store/toastStore";
 
-import { FaceEnrolCapture } from "@/components/FaceEnrolCapture";
-import { getEnrolledMethod, verifyFaceForLogin } from "@/services/faceService";
-import { isSupabaseEnabled } from "@/supabase/client";
-
 const ATTEMPTS_KEY = "@login_failed_attempts";
 
 export default function LoginScreen() {
@@ -29,31 +25,9 @@ export default function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
 
-  const [faceOpen, setFaceOpen] = useState(false);
-  const [pendingStudentNumber, setPendingStudentNumber] = useState<string | null>(null);
-
   useEffect(() => {
     AsyncStorage.getItem(ATTEMPTS_KEY).then((s) => { if (s) setFailedAttempts(parseInt(s, 10)); });
   }, []);
-
-  const handleFaceCaptured = useCallback(async (descriptor: number[]) => {
-    setFaceOpen(false);
-    if (!pendingStudentNumber) { router.replace("/"); return; }
-    try {
-      const result = await verifyFaceForLogin(pendingStudentNumber, descriptor);
-      if (result.notEnrolled || result.passed) {
-        router.replace("/");
-      } else {
-        show({ type: "error", title: "Face not recognised", message: result.message ?? "Face did not match. Try again." });
-        setBusy(false);
-      }
-    } catch (e: any) {
-      show({ type: "error", title: "Face check failed", message: e?.message ?? "Could not verify your face. Try again." });
-      setBusy(false);
-    } finally {
-      setPendingStudentNumber(null);
-    }
-  }, [pendingStudentNumber, router, show]);
 
   const handleLogin = async () => {
     if (busy) return;
@@ -69,21 +43,8 @@ export default function LoginScreen() {
       // The account's own role decides where this person goes.
       await login({ email: loginEmail, password });
 
-      // Face check for students who registered a face.
-      const signedIn = useAuthStore.getState().user;
-      if (isSupabaseEnabled() && signedIn?.role === "student") {
-        const method = await getEnrolledMethod();
-
-        if (method === "face") {
-          const num = loginEmail.split("@")[0];
-          setPendingStudentNumber(num);
-          setFaceOpen(true);
-        } else {
-          router.replace("/");
-        }
-      } else {
-        router.replace("/");
-      }
+      // Students unlock the app itself (fingerprint or PIN) on the lock screen after this.
+      router.replace("/");
     } catch (e: any) {
       setBusy(false);
       const nextCount = failedAttempts + 1;
@@ -147,12 +108,6 @@ export default function LoginScreen() {
         <InnovationLabFooter />
       </ScrollView>
 
-      <FaceEnrolCapture
-        visible={faceOpen}
-        mode="verify"
-        onCancel={() => { setFaceOpen(false); setPendingStudentNumber(null); setBusy(false); }}
-        onCaptured={handleFaceCaptured}
-      />
     </SafeAreaView>
   );
 }
